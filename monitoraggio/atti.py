@@ -3,6 +3,7 @@ graduatoria, scorrimento o rettifica compare una sola volta, con lo stato su ogn
 (Selezioni Online, URP, file della segreteria).
 """
 import json
+import re
 from collections import defaultdict
 from datetime import date, timedelta
 
@@ -83,9 +84,14 @@ CATEGORIE_ATTI = ("graduatoria", "scorrimento", "rettifica", "deserto", "revocat
 ESITI = ("graduatoria", "scorrimento", "deserto", "revocato")  # un bando con uno di questi atti ha un esito
 MESI_SENZA_ESITO = 12
 MESI_ATTIVITA_RECENTE = 6  # un documento pubblicato negli ultimi 6 mesi: la procedura è in corso, non ferma
+# candidati convocati alle prove: passati questi giorni dall'avviso di convocazione ci si aspettano i punteggi su SOL
+GIORNI_DOPO_CONVOCAZIONE = 45
+TIPO_SOL_CONVOCAZIONE = "D:jconon_attachment:call_convocazioni_candidati"
+CONVOCAZIONE_URP = re.compile(r"convoca", re.I)
 # spec 012: stato del concorso nella scheda «Concorsi deserti»
 STATO_DESERTO = {"deserto": "senza_provvedimento", "graduatoria_mancante": "graduatoria_mancante", "in_corso": "in_corso",
-                 "non_determinabile": "da_verificare", "da_controllare": "da_verificare", "sede_senza_esito": "sede_senza_esito"}
+                 "non_determinabile": "da_verificare", "da_controllare": "da_verificare", "sede_senza_esito": "sede_senza_esito",
+                 "convocati_senza_punteggi": "convocati_senza_punteggi"}
 ESITI_SEGNATI = ("deserto", "non_deserto")  # segnati a mano dopo la verifica con i referenti
 
 
@@ -121,11 +127,28 @@ def _data_it(iso: str | None) -> str:
 
 
 def giudizio(v: dict | None, copertura_segreteria: str | None, scadenza: str, ultimo: dict | None = None,
-             oggi: date | None = None) -> dict:
+             oggi: date | None = None, convocazione: dict | None = None) -> dict:
     """Come _giudizio_sol; se SOL non permette di concludere e c'è un documento recente (`ultimo`: data, titolo)
-    la procedura è in corso."""
+    la procedura è in corso. Con un avviso di convocazione alle prove (`convocazione`: data, titolo) più vecchio di
+    GIORNI_DOPO_CONVOCAZIONE: senza nessun punteggio su SOL i convocati potrebbero non aver superato le prove (o non
+    essersi presentati) e il concorso potrebbe essere andato deserto; prima di quei giorni la procedura è in corso."""
     g = _giudizio_sol(v, copertura_segreteria, scadenza)
-    recente = ((oggi or date.today()) - timedelta(days=round(MESI_ATTIVITA_RECENTE * 30.44))).isoformat()
+    oggi = oggi or date.today()
+    recente = (oggi - timedelta(days=round(MESI_ATTIVITA_RECENTE * 30.44))).isoformat()
+    if convocazione and convocazione.get("data"):
+        conv = f"avviso di convocazione alle prove del {_data_it(convocazione['data'])}" + (
+            f" («{convocazione['titolo'][:80]}»)" if convocazione.get("titolo") else "")
+        if convocazione["data"] > (oggi - timedelta(days=GIORNI_DOPO_CONVOCAZIONE)).isoformat():
+            if g["codice"] in ("da_controllare", "non_determinabile"):
+                return {**g, "codice": "in_corso", "testo": f"procedura in corso: {conv}", "dettaglio_sol": g["testo"]}
+            return g
+        if v and v.get("esito") != "errore" and (v.get("domande") or 0) > 0 and not (v.get("con_punteggi") or 0):
+            return {**g, "codice": "convocati_senza_punteggi", "dettaglio_sol": g["testo"],
+                    "testo": f"{conv}, ma su Selezioni Online nessuno dei {v['domande']} candidati ha punteggi: "
+                             "i convocati potrebbero non aver superato le prove (concorso deserto) oppure i punteggi non sono stati inseriti"}
+        if g["codice"] in ("da_controllare", "non_determinabile"):
+            return {**g, "testo": f"{conv}; {g['testo']}"}  # convocati da tempo: non è «in corso», va controllato
+        return g
     if g["codice"] in ("da_controllare", "non_determinabile") and ultimo and (ultimo.get("data") or "") >= recente:
         titolo = f" («{ultimo['titolo'][:80]}»)" if ultimo.get("titolo") else ""
         g = {**g, "codice": "in_corso", "testo": f"procedura probabilmente in corso: ultimo documento pubblicato il {_data_it(ultimo['data'])}{titolo}",
@@ -167,8 +190,10 @@ def _giudizio_sol(v: dict | None, copertura_segreteria: str | None, scadenza: st
 
 
 def senza_esito(conn, oggi: date | None = None) -> list[dict]:
-    """Spec 012: concorsi pubblici (sede per sede) con le domande scadute da più di 12 mesi e senza graduatoria,
-    scorrimento, deserto o revoca su Selezioni Online, su URP e nel file della segreteria: forse manca il documento."""
+    """Spec 012: concorsi pubblici (sede per sede) senza graduatoria, scorrimento, deserto o revoca su Selezioni Online,
+    su URP e nel file della segreteria: forse manca il documento. Ci sono quelli con le domande scadute da più di 12 mesi
+    (tipo «bando»), quelli con i candidati già convocati alle prove (tipo «convocati», qualunque sia la scadenza) e le
+    sedi dei bandi con più codici che hanno una graduatoria generale (tipo «sede»)."""
     limite = ((oggi or date.today()) - timedelta(days=round(MESI_SENZA_ESITO * 30.44))).isoformat()
     schede = conn.execute("SELECT * FROM scheda WHERE fonte = 'sol' AND presente = 1 AND bando_id IS NOT NULL "
                           f"AND tipologia IN ({', '.join('?' * len(TIPOLOGIE_SENZA_ESITO))})", TIPOLOGIE_SENZA_ESITO).fetchall()
@@ -179,15 +204,22 @@ def senza_esito(conn, oggi: date | None = None) -> list[dict]:
     # ultimo documento pubblicato (qualunque tipo: convocazioni, commissione...) per scheda SOL e per bando su URP
     ultimi_sol: dict[int, dict] = {}
     ultimi_urp: dict[int, list] = defaultdict(list)
+    conv_sol: dict[int, dict] = {}  # ultimo avviso di convocazione alle prove per scheda SOL
+    conv_urp: dict[int, list] = defaultdict(list)
     for d in conn.execute(
-            "SELECT s.id AS scheda_id, s.bando_id, s.fonte, d.titolo, d.data_protocollo AS data FROM documento d "
+            "SELECT s.id AS scheda_id, s.bando_id, s.fonte, d.titolo, d.tipo_fonte, d.data_protocollo AS data FROM documento d "
             "JOIN scheda s ON s.id = d.scheda_id WHERE d.presente = 1 AND s.presente = 1 AND d.data_protocollo IS NOT NULL "
             "AND d.categoria != 'bando'"):
+        voce = {"data": d["data"], "titolo": d["titolo"]}
         if d["fonte"] == "sol":
             if d["data"] > (ultimi_sol.get(d["scheda_id"]) or {}).get("data", ""):
-                ultimi_sol[d["scheda_id"]] = {"data": d["data"], "titolo": d["titolo"]}
+                ultimi_sol[d["scheda_id"]] = voce
+            if d["tipo_fonte"] == TIPO_SOL_CONVOCAZIONE and d["data"] > (conv_sol.get(d["scheda_id"]) or {}).get("data", ""):
+                conv_sol[d["scheda_id"]] = voce
         else:
-            ultimi_urp[d["bando_id"]].append({"data": d["data"], "titolo": d["titolo"], "sede": codice_sotto(d["titolo"])})
+            ultimi_urp[d["bando_id"]].append({**voce, "sede": codice_sotto(d["titolo"])})
+            if CONVOCAZIONE_URP.search(d["titolo"] or ""):
+                conv_urp[d["bando_id"]].append({**voce, "sede": codice_sotto(d["titolo"])})
     for d in conn.execute(
             "SELECT s.id AS scheda_id, s.bando_id, s.fonte, d.titolo, d.protocollo, d.data_protocollo, d.categoria FROM documento d JOIN scheda s ON s.id = d.scheda_id "
             f"WHERE d.presente = 1 AND s.presente = 1 AND d.categoria IN ({', '.join('?' * len(ESITI))})", ESITI):
@@ -227,17 +259,22 @@ def senza_esito(conn, oggi: date | None = None) -> list[dict]:
             generali = [e for e in propri + altri if e["cat"] == "graduatoria" and (e["sede"] is None or e in della_sede)]
             if not generali and s["data_pubbl_graduatoria"]:
                 generali = [{"sede": None, "prot": None, "data": s["data_pubbl_graduatoria"], "cat": "graduatoria"}]
+        candidati_conv = [x for x in (conv_sol.get(s["id"]), conv_sol.get(padre["id"]) if padre is not None else None) if x]
+        candidati_conv += [x for x in conv_urp.get(s["bando_id"], []) if x["sede"] is None or str(x["sede"]).lstrip("0") == sede]
+        convocazione = max(candidati_conv, key=lambda x: x["data"], default=None)
         if generali:
             tipo = "sede"  # si guarda se il codice ha vincitori (senza limite di tempo)
-        else:
-            if not scadenza or scadenza >= limite:
-                continue
+        elif scadenza and scadenza < limite:
             tipo = "bando"
+        elif scadenza and convocazione:
+            tipo = "convocati"  # domande scadute da meno di 12 mesi ma candidati già convocati alle prove
+        else:
+            continue
         candidati_ultimo = [x for x in (ultimi_sol.get(s["id"]), ultimi_sol.get(padre["id"]) if padre is not None else None) if x]
         candidati_ultimo += [x for x in ultimi_urp.get(s["bando_id"], []) if x["sede"] is None or str(x["sede"]).lstrip("0") == sede]
         ultimo = max(candidati_ultimo, key=lambda x: x["data"], default=None)
         righe.append({"scheda": s, "scadenza": scadenza, "copertura_segreteria": copertura if versione else None, "ultimo": ultimo,
-                      "tipo": tipo, "generale": max(generali, key=lambda e: e["data"] or "") if generali else None,
+                      "tipo": tipo, "convocazione": convocazione, "generale": max(generali, key=lambda e: e["data"] or "") if generali else None,
                       "padre": (padre["codice_originale"] or padre["numero_bando"]) if padre is not None else None})
     return righe
 
@@ -470,7 +507,8 @@ def elenco_atti(conn, dal: str | None = None, al: str | None = None, con_senza_e
                 if esito_verifica is None or (esito_verifica["codice"] == "da_controllare" and not segnato):
                     continue
             else:
-                esito_verifica = giudizio(verifiche.get(s["id"]), x["copertura_segreteria"], x["scadenza"], x.get("ultimo"))
+                esito_verifica = giudizio(verifiche.get(s["id"]), x["copertura_segreteria"], x["scadenza"], x.get("ultimo"),
+                                          convocazione=x.get("convocazione"))
             stato = STATO_DESERTO[esito_verifica["codice"]]
             if segnato:
                 stato = f"segnato_{segnato['esito']}"
@@ -488,9 +526,11 @@ def elenco_atti(conn, dal: str | None = None, al: str | None = None, con_senza_e
                           "note": [], "_senza_esito": True, "scheda_sol_id": s["id"],
                           "esito_verifica": esito_verifica, "probabile_deserto": esito_verifica["codice"] == "deserto",
                           "stato_deserto": stato, "segnato": segnato, "sede_di": x.get("padre"),
+                          "tipo_senza_esito": x["tipo"],
                           "avviso": (f"sede del bando {x['padre']}: c'è una graduatoria generale ma nessun esito per questo codice" if x["tipo"] == "sede" else
-                                     f"domande scadute il {_data_it(x['scadenza'])}: nessuna graduatoria, "
-                                     "deserto o revoca su Selezioni Online e su URP (verificare se manca il documento)")})
+                                     f"domande scadute il {_data_it(x['scadenza'])}"
+                                     + (f", candidati convocati alle prove il {_data_it(x['convocazione']['data'])}" if x.get("convocazione") else "")
+                                     + ": nessuna graduatoria, deserto o revoca su Selezioni Online e su URP (verificare se manca il documento)")})
 
         # documenti
         for gruppo in _unisci(voci.get(chiave, {})):

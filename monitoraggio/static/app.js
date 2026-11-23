@@ -10,24 +10,26 @@ window.App = (() => {
   const TIPOLOGIE = { TI: "Tempo indeterminato", MOB: "Mobilità" };
   const NOMI_TIPOLOGIA = { tempo_indeterminato: "Tempo indeterminato", reclutamento_speciale: "Reclutamento speciale", categorie_protette: "Categorie protette", mobilita: "Mobilità", comando: "Comando" };
   const ATTI = { bando: "Bando", graduatoria: "Graduatoria pubblica con i soli vincitori", scorrimento: "Scorrimento", rettifica: "Rettifica",
-    deserto: "Concorso deserto", revocato: "Bando revocato", senza_esito: "Senza esito da oltre 12 mesi",
+    deserto: "Concorso deserto", revocato: "Bando revocato", senza_esito: "Concorso senza esito",
     probabile_deserto: "Probabili deserti (controllati su SOL)" };
   // spec 012: esito del controllo su SOL di un concorso senza esito
   const ESITO_CONTROLLO = { deserto: ["p-ko", "probabile deserto"], graduatoria_mancante: ["p-ko", "graduatoria mancante"],
     non_determinabile: ["p-warn", "non si può dire"], da_controllare: ["p-na", "da controllare su SOL"],
-    in_corso: ["p-na", "probabilmente in corso"], sede_senza_esito: ["p-warn", "sede senza vincitori"] };
+    in_corso: ["p-na", "probabilmente in corso"], sede_senza_esito: ["p-warn", "sede senza vincitori"],
+    convocati_senza_punteggi: ["p-warn", "convocati, nessun punteggio"] };
   // spec 012: stati della scheda «Concorsi deserti» (classe, etichetta, spiegazione)
   const STATI_DESERTO = {
     certo: ["p-ok", "Deserto con provvedimento", "il provvedimento di deserto o di esito negativo è pubblicato su Selezioni Online e/o su URP"],
     senza_provvedimento: ["p-ko", "Deserto senza provvedimento", "Selezioni Online lo dimostra (nessuna domanda valida, o tutti i candidati non ammessi) ma il provvedimento non è pubblicato"],
     graduatoria_mancante: ["p-ko", "Non deserto: manca la graduatoria", "su Selezioni Online ci sono vincitori o idonei ma la graduatoria non è pubblicata"],
     da_verificare: ["p-warn", "Da verificare con i referenti", "nessun esito su SOL, URP e file della segreteria e i dati di SOL non bastano: può essere deserto o mancano i dati"],
-    in_corso: ["p-na", "Probabilmente in corso", "nessun esito ma ci sono documenti pubblicati negli ultimi 6 mesi (convocazioni, commissione...)"],
+    in_corso: ["p-na", "Probabilmente in corso", "nessun esito ma ci sono documenti pubblicati negli ultimi 6 mesi (commissione...) o la convocazione alle prove è di meno di 45 giorni fa"],
+    convocati_senza_punteggi: ["p-warn", "Possibile deserto: convocati ma nessun punteggio", "i candidati sono stati convocati alle prove da più di 45 giorni ma su Selezioni Online nessuno ha punteggi e non c'è graduatoria: le prove potrebbero essere andate deserte, o mancano i punteggi"],
     sede_senza_esito: ["p-warn", "Possibile deserto: sede senza vincitori", "il bando padre ha una graduatoria generale ma su Selezioni Online questo codice non ha vincitori né idonei"],
     segnato_deserto: ["p-ok", "Deserto (segnato da noi)", "segnato a mano dopo la verifica con i referenti"],
     segnato_non_deserto: ["p-na", "Non deserto (segnato da noi)", "segnato a mano dopo la verifica con i referenti"],
   };
-  const ORDINE_DESERTI = ["certo", "segnato_deserto", "senza_provvedimento", "sede_senza_esito", "graduatoria_mancante", "da_verificare", "in_corso", "segnato_non_deserto"];
+  const ORDINE_DESERTI = ["certo", "segnato_deserto", "senza_provvedimento", "sede_senza_esito", "convocati_senza_punteggi", "graduatoria_mancante", "da_verificare", "in_corso", "segnato_non_deserto"];
   const pillolaDeserto = (r) => { const s = STATI_DESERTO[r.stato_deserto]; return s ? `<span class="pillola ${s[0]}" title="${esc(s[2])}">${esc(s[1])}</span>` : ""; };
   function chipControllo(r) {
     const e = r.esito_verifica;

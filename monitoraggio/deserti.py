@@ -66,6 +66,16 @@ def _testo(r: dict) -> tuple[str, str] | None:
                 "negativo (in questo caso vi chiediamo di caricare su Selezioni Online il provvedimento come allegato di tipo «deserto»), "
                 "oppure se mancano solo i dati su Selezioni Online (punteggi e graduatoria del codice).")
     scadenza = f"le domande sono scadute il {atti._data_it(r.get('data'))}"
+    if stato == "convocati_senza_punteggi":
+        return (f"Concorso {codice}: è andato deserto dopo le prove?",
+                f"per il concorso {codice} {scadenza} e i candidati sono stati convocati alle prove, ma su Selezioni Online "
+                "nessun candidato ha i punteggi e non risultano né la graduatoria né un provvedimento di conclusione "
+                "(concorso deserto o esito negativo), né su Selezioni Online né sul sito URP.\n\n"
+                "Vi chiediamo di indicarci, rispondendo a questa email:\n"
+                "- se nessun candidato ha superato le prove (o nessuno si è presentato) e il concorso è andato deserto: in questo caso "
+                "vi chiediamo di caricare il provvedimento su Selezioni Online (come allegato di tipo «deserto»);\n"
+                "- se invece le prove sono ancora in corso o il concorso si è concluso con una graduatoria: in questo caso vi chiediamo "
+                "di inserire su Selezioni Online i punteggi e, se c'è, la graduatoria.")
     if stato == "senza_provvedimento":
         return (f"Concorso {codice}: provvedimento di concorso deserto da caricare",
                 f"per il concorso {codice} {scadenza} e su Selezioni Online {((r.get('esito_verifica') or {}).get('testo') or 'il concorso risulta deserto')}, "

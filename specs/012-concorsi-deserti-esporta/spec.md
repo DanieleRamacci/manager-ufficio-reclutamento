@@ -20,6 +20,7 @@
 
 - I revocati sono un tipo a parte, con il loro filtro (non sono deserti).
 - Un concorso pubblico è "senza esito" se le domande sono scadute da più di 12 mesi e su nessuna fonte c'è graduatoria, deserto o revoca.
+- Rientra anche, qualunque sia la scadenza, se i candidati sono già stati convocati alle prove (avviso SOL di tipo «convocazioni candidati» del codice o del bando padre, o documento URP «convocazione»): passati 45 giorni dall'avviso, se su SOL nessun candidato ha punteggi è un «possibile deserto: convocati ma nessun punteggio»; prima è «in corso» (indicazione dell'utente, 2026-11-23).
 
 ## User Scenarios & Testing *(mandatory)*
 

@@ -457,3 +457,58 @@ def test_sede_con_graduatoria_generale_caricata_dentro_la_sede(db):
                "non_ammessi, esito) VALUES (?, '2026-11-21', 4, 2, 0, 0, 0, 1, 'parziali')", (sid,))
     r = next(r for r in atti.elenco_atti(db, "2000-01-01", None, con_senza_esito=True) if r.get("scheda_sol_id") == sid)
     assert r["stato_deserto"] == "sede_senza_esito" and r["data"] == "2026-06-22"
+
+
+# ----------------------------------------------------------------- candidati convocati alle prove ma nessun punteggio
+
+def _convocazione(id_esterno, data, titolo="AVVISO CONVOCAZIONE PROVA ORALE"):
+    return {**doc(id_esterno, "altro", "77", data), "titolo": titolo, "tipo_fonte": atti.TIPO_SOL_CONVOCAZIONE}
+
+
+def test_senza_esito_bandi_recenti_con_convocazione(db):
+    """Domande scadute da meno di 12 mesi: entrano solo se i candidati sono già stati convocati (avviso su SOL o su URP)."""
+    oggi = date(2026, 11, 20)
+    salva(db, "sol", [
+        _concorso("a", "367.557 RIC ICB", "367.557", "2026-01-05", documenti=[_convocazione("c", "2026-07-20")]),
+        _concorso("b", "367.558 RIC ICB", "367.558", "2026-01-05"),  # nessuna convocazione: in corso
+        _concorso("c", "367.559 RIC ICB", "367.559", "2026-01-05",
+                  documenti=[_convocazione("c2", "2026-07-20"), doc("g", "graduatoria", "1", "2026-10-01")]),
+        _concorso("d", "367.560 RIC ICB", "367.560", "2026-01-05"),  # convocazione solo su URP
+    ])
+    salva(db, "urp", [scheda("urp", "/node/6", "367.560 RIC ICB", "367.560", data="2024-01-10",
+                             documenti=[{**doc("uc", "altro", "8", "2026-06-10"), "titolo": "Avviso di convocazione prova scritta"}])])
+    collegamento.collega(db)
+    righe = {x["scheda"]["codice_originale"]: x for x in atti.senza_esito(db, oggi)}
+    assert set(righe) == {"367.557 RIC ICB", "367.560 RIC ICB"}
+    assert righe["367.557 RIC ICB"]["tipo"] == "convocati" and righe["367.557 RIC ICB"]["convocazione"]["data"] == "2026-07-20"
+    assert righe["367.560 RIC ICB"]["convocazione"]["data"] == "2026-06-10"
+
+
+def test_giudizio_con_convocazione():
+    oggi = date(2026, 11, 20)
+    vecchia, nuova = {"data": "2026-07-20", "titolo": "Avviso convocazione"}, {"data": "2026-11-01", "titolo": "Avviso convocazione"}
+    senza_punteggi = _v(con_punteggi=0, esito="mancanti")
+    g = atti.giudizio(senza_punteggi, None, "2026-01-05", vecchia, oggi, convocazione=vecchia)
+    assert g["codice"] == "convocati_senza_punteggi" and "20/07/2026" in g["testo"] and atti.STATO_DESERTO[g["codice"]] == "convocati_senza_punteggi"
+    # convocazione recente: si aspettano ancora le prove
+    assert atti.giudizio(senza_punteggi, None, "2026-01-05", nuova, oggi, convocazione=nuova)["codice"] == "in_corso"
+    # convocati da tempo ma non ancora controllati su SOL: da controllare, non «in corso»
+    g = atti.giudizio(None, None, "2026-01-05", vecchia, oggi, convocazione=vecchia)
+    assert g["codice"] == "da_controllare" and "convocazione" in g["testo"]
+    # i punteggi decidono comunque
+    assert atti.giudizio(_v(non_ammessi=3), None, "2026-01-05", vecchia, oggi, convocazione=vecchia)["codice"] == "deserto"
+    assert atti.giudizio(_v(idonei=1), None, "2026-01-05", vecchia, oggi, convocazione=vecchia)["codice"] == "graduatoria_mancante"
+    assert atti.giudizio(_v(con_punteggi=1, esito="parziali"), None, "2026-01-05", vecchia, oggi, convocazione=vecchia)["codice"] == "non_determinabile"
+
+
+def test_convocati_senza_punteggi_nella_scheda_e_email(db, monkeypatch):
+    from monitoraggio import deserti
+    salva(db, "sol", [_concorso("a", "367.557 RIC ICB", "367.557", "2026-01-05", documenti=[_convocazione("c", "2026-07-20")])])
+    collegamento.collega(db)
+    sid = db.execute("SELECT id FROM scheda WHERE id_esterno = 'a'").fetchone()[0]
+    db.execute("INSERT INTO punteggi_verifica (scheda_id, verificato_il, domande, con_punteggi, vincitori, idonei, scorrimento, "
+               "non_ammessi, esito) VALUES (?, '2026-11-20', 4, 0, 0, 0, 0, 0, 'mancanti')", (sid,))
+    r = next(r for r in atti.elenco_atti(db, "2000-01-01", None, con_senza_esito=True) if r["atto"] == "senza_esito")
+    assert r["stato_deserto"] == "convocati_senza_punteggi" and "convocati alle prove il 20/07/2026" in r["avviso"]
+    oggetto, testo = deserti._testo(r)
+    assert "deserto dopo le prove" in oggetto and "convocati alle prove" in testo
