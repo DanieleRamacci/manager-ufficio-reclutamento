@@ -382,7 +382,9 @@ def test_sede_senza_vincitori_con_graduatoria_generale(db):
     righe = {r["codice"]: r for r in atti.elenco_atti(db, "2000-01-01", None, con_senza_esito=True) if r["atto"] == "senza_esito"}
     assert set(righe) == {"367.501 CTER - CODICE 03 IBSBC MI"}  # c1 ha un vincitore, c4 non è ancora controllata
     r = righe["367.501 CTER - CODICE 03 IBSBC MI"]
-    assert r["stato_deserto"] == "sede_senza_esito" and r["sede_di"] == "367.501 CTER" and "284411" in r["esito_verifica"]["testo"]
+    # nessun punteggio per il codice, mentre il codice 01 li ha: probabilmente deserto
+    assert r["stato_deserto"] == "sede_senza_punteggi" and r["probabile_deserto"] and r["sede_di"] == "367.501 CTER"
+    assert "284411" in r["esito_verifica"]["testo"] and "probabilmente è andato deserto" in r["esito_verifica"]["testo"]
     assert (r["data"], r["protocollo"]) == ("2026-06-22", "284411")  # la data è quella della graduatoria generale
     assert atti.sedi_da_controllare(db) == 1
 
@@ -412,7 +414,7 @@ def test_segna_deserto_e_annulla(db):
                for r in atti.elenco_atti(db, "2000-01-01", None, con_senza_esito=True))
     deserti.annulla_segno(db, ids["c3"])
     r = next(r for r in atti.elenco_atti(db, "2000-01-01", None, con_senza_esito=True) if r.get("scheda_sol_id") == ids["c3"])
-    assert r["stato_deserto"] == "sede_senza_esito"
+    assert r["stato_deserto"] == "sede_senza_punteggi"  # torna lo stato calcolato
     with pytest.raises(ValueError):
         deserti.segna(db, ids["c3"], "forse", "", "admin")
     with pytest.raises(ValueError, match="già un esito"):
@@ -512,3 +514,19 @@ def test_convocati_senza_punteggi_nella_scheda_e_email(db, monkeypatch):
     assert r["stato_deserto"] == "convocati_senza_punteggi" and "convocati alle prove il 20/07/2026" in r["avviso"]
     oggetto, testo = deserti._testo(r)
     assert "deserto dopo le prove" in oggetto and "convocati alle prove" in testo
+
+
+def test_sede_senza_punteggi_ma_nessun_codice_ne_ha(db):
+    """Se nessun codice del bando ha punteggi su SOL, mancano i dati e non si può dire: resta «possibile deserto»."""
+    ids = _bando_con_sedi(db)
+    db.execute("DELETE FROM punteggi_verifica WHERE scheda_id = ?", (ids["c1"],))
+    r = next(r for r in atti.elenco_atti(db, "2000-01-01", None, con_senza_esito=True) if r.get("scheda_sol_id") == ids["c3"])
+    assert r["stato_deserto"] == "sede_senza_esito" and not r["probabile_deserto"]
+
+
+def test_email_sede_senza_punteggi(db):
+    from monitoraggio import deserti
+    ids = _bando_con_sedi(db)
+    r = next(r for r in atti.elenco_atti(db, "2000-01-01", None, con_senza_esito=True) if r.get("scheda_sol_id") == ids["c3"])
+    oggetto, testo = deserti._testo(r)
+    assert "andato deserto" in oggetto and "gli altri codici hanno i punteggi" in testo and "367.501 CTER" in testo

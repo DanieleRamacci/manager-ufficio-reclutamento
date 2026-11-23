@@ -91,7 +91,8 @@ CONVOCAZIONE_URP = re.compile(r"convoca", re.I)
 # spec 012: stato del concorso nella scheda «Concorsi deserti»
 STATO_DESERTO = {"deserto": "senza_provvedimento", "graduatoria_mancante": "graduatoria_mancante", "in_corso": "in_corso",
                  "non_determinabile": "da_verificare", "da_controllare": "da_verificare", "sede_senza_esito": "sede_senza_esito",
-                 "convocati_senza_punteggi": "convocati_senza_punteggi"}
+                 "convocati_senza_punteggi": "convocati_senza_punteggi",
+                 "sede_senza_punteggi": "sede_senza_punteggi"}
 ESITI_SEGNATI = ("deserto", "non_deserto")  # segnati a mano dopo la verifica con i referenti
 
 
@@ -99,15 +100,22 @@ def segnati(conn) -> dict[int, dict]:
     return {r["scheda_id"]: dict(r) for r in conn.execute("SELECT * FROM esito_segnato")}
 
 
-def giudizio_sede(v: dict | None, generale: dict, padre: str, copertura_segreteria: str | None, scadenza: str) -> dict | None:
+def giudizio_sede(v: dict | None, generale: dict, padre: str, copertura_segreteria: str | None, scadenza: str,
+                  fratelli_con_punteggi: bool = False) -> dict | None:
     """Sede di un bando con più codici: il bando padre ha una graduatoria generale, nessuna per questo codice.
-    None se su SOL la sede ha vincitori o idonei (la graduatoria generale vale anche per lei)."""
+    None se su SOL la sede ha vincitori o idonei (la graduatoria generale vale anche per lei).
+    Se il codice non ha nessun punteggio mentre altri codici dello stesso bando li hanno, i punteggi sono stati
+    inseriti per la graduatoria generale e per questo codice nessuno è stato valutato: probabilmente è deserto."""
     g = _giudizio_sol(v, copertura_segreteria, scadenza or "")
     if g["codice"] in ("graduatoria_mancante",):
         return None
     if g["codice"] in ("deserto", "da_controllare"):
         return g
     gen = f"prot. {generale['prot']} del {_data_it(generale['data'])}" if generale.get("prot") else f"del {_data_it(generale.get('data'))}"
+    if not (v.get("con_punteggi") or 0) and (v.get("domande") or 0) > 0 and fratelli_con_punteggi:
+        return {**g, "codice": "sede_senza_punteggi", "dettaglio_sol": g["testo"],
+                "testo": f"il bando {padre} ha la graduatoria generale ({gen}) e gli altri codici hanno i punteggi su Selezioni Online, "
+                         f"ma per questo codice nessuno dei {v['domande']} candidati ha punteggi: probabilmente è andato deserto"}
     return {**g, "codice": "sede_senza_esito",
             "testo": f"il bando {padre} ha una graduatoria generale ({gen}) ma su Selezioni Online per questo codice non ci sono vincitori né idonei "
                      f"({v.get('con_punteggi') or 0} candidati con punteggi su {v.get('domande') or 0} domande): potrebbe essere andato deserto",
@@ -451,6 +459,10 @@ def elenco_atti(conn, dal: str | None = None, al: str | None = None, con_senza_e
     chiavi_bando = list(bandi) + [k for k in solo_file if k not in bandi]
     # spec 012: concorsi senza esito, indipendenti dal periodo (la data è la scadenza delle domande)
     per_senza_esito = defaultdict(list)
+    figli_sol = defaultdict(list)  # codici (schede SOL) di ogni bando con più codici, per id esterno del padre
+    if con_senza_esito:
+        for f in conn.execute("SELECT id, id_padre FROM scheda WHERE fonte = 'sol' AND presente = 1 AND id_padre IS NOT NULL"):
+            figli_sol[f["id_padre"]].append(f["id"])
     esiti_segnati = segnati(conn) if con_senza_esito else {}
     if con_senza_esito:
         for x in senza_esito(conn):
@@ -502,7 +514,9 @@ def elenco_atti(conn, dal: str | None = None, al: str | None = None, con_senza_e
             s = x["scheda"]
             segnato = esiti_segnati.get(s["id"])
             if x["tipo"] == "sede":
-                esito_verifica = giudizio_sede(verifiche.get(s["id"]), x["generale"], x["padre"], x["copertura_segreteria"], x["scadenza"])
+                fratelli = [f for f in figli_sol.get(s["id_padre"], ()) if f != s["id"]]
+                esito_verifica = giudizio_sede(verifiche.get(s["id"]), x["generale"], x["padre"], x["copertura_segreteria"], x["scadenza"],
+                                               any((verifiche.get(f) or {}).get("con_punteggi") for f in fratelli))
                 # sede con vincitori, o non ancora controllata su SOL: non è un dubbio (le seconde si contano a parte)
                 if esito_verifica is None or (esito_verifica["codice"] == "da_controllare" and not segnato):
                     continue
@@ -524,7 +538,7 @@ def elenco_atti(conn, dal: str | None = None, al: str | None = None, con_senza_e
                                     "segreteria": {"stato": NON_APPLICABILE, "testo": "nessuna graduatoria" if esito_verifica["segreteria"].startswith("nessuna")
                                                    else "file non caricato" if x["copertura_segreteria"] is None else "non copre il periodo"}},
                           "note": [], "_senza_esito": True, "scheda_sol_id": s["id"],
-                          "esito_verifica": esito_verifica, "probabile_deserto": esito_verifica["codice"] == "deserto",
+                          "esito_verifica": esito_verifica, "probabile_deserto": esito_verifica["codice"] in ("deserto", "sede_senza_punteggi"),
                           "stato_deserto": stato, "segnato": segnato, "sede_di": x.get("padre"),
                           "tipo_senza_esito": x["tipo"],
                           "avviso": (f"sede del bando {x['padre']}: c'è una graduatoria generale ma nessun esito per questo codice" if x["tipo"] == "sede" else

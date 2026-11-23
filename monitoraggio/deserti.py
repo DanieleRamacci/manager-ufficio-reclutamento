@@ -58,6 +58,14 @@ def _testo(r: dict) -> tuple[str, str] | None:
                 f"ma non su {' e '.join(mancanti)}.\n\nVi chiediamo di caricarlo{su_sol}, così che le fonti siano allineate.")
     if stato.startswith("segnato_"):
         return None  # già deciso da noi
+    if stato == "sede_senza_punteggi":
+        return (f"Concorso {codice}: il codice è andato deserto?",
+                f"per il concorso {codice} (sede del bando {r.get('sede_di') or r.get('numero_bando')}) risulta la graduatoria generale del bando "
+                "e gli altri codici hanno i punteggi su Selezioni Online, ma per questo codice nessun candidato ha punteggi "
+                "e non risulta un provvedimento di conclusione: il codice sembra andato deserto.\n\n"
+                "Vi chiediamo di confermarcelo rispondendo a questa email e, se è così, di caricare su Selezioni Online il provvedimento "
+                "di conclusione come allegato di tipo «deserto»; se invece il codice ha avuto candidati valutati, vi chiediamo di inserire "
+                "su Selezioni Online i punteggi del codice.")
     if stato == "sede_senza_esito":
         return (f"Concorso {codice}: il codice è andato deserto?",
                 f"per il concorso {codice} (sede del bando {r.get('sede_di') or r.get('numero_bando')}) risulta la graduatoria generale del bando, "
