@@ -530,3 +530,22 @@ def test_email_sede_senza_punteggi(db):
     r = next(r for r in atti.elenco_atti(db, "2000-01-01", None, con_senza_esito=True) if r.get("scheda_sol_id") == ids["c3"])
     oggetto, testo = deserti._testo(r)
     assert "andato deserto" in oggetto and "gli altri codici hanno i punteggi" in testo and "367.501 CTER" in testo
+
+
+# ----------------------------------------------------------------- graduatoria su URP senza protocollo (367.580)
+
+def test_graduatoria_urp_senza_protocollo(db):
+    from monitoraggio import difformita
+    salva(db, "sol", [scheda("sol", "s1", "367.580 RIC ISM", "367.580", documenti=[doc("g1", "graduatoria", "518452", "2026-11-30")])])
+    salva(db, "urp", [scheda("urp", "/node/37207", "367.580 RIC", "367.580", documenti=[
+        {**doc("u1", "graduatoria", None, None), "titolo": "Graduatoria", "url": "https://www.urp.cnr.it/system/files?file=vincitore.pdf"},
+        {**doc("u2", "altro", "518452", "2026-11-30"), "titolo": "Durata procedura concorsuale"}])])
+    collegamento.collega(db)
+    r = next(r for r in atti.elenco_atti(db, "2026-11-01", "2026-11-30") if r["atto"] == "graduatoria")
+    urp = r["fonti"]["urp"]
+    assert urp["stato"] == atti.MANCANTE and urp["senza_protocollo"] and urp["testo"] == "senza protocollo" and "vincitore.pdf" in urp["url"]
+    testi = difformita.rilievi(r)
+    assert "la graduatoria pubblica con i soli vincitori (prot. 518452) è pubblicata su URP senza numero e data di protocollo" in testi
+    assert not any("non risulta" in t and "URP" in t for t in testi)
+    # il vecchio rilievo «non risulta da URP» è sostituito da quello preciso
+    assert difformita._correzione_accertata("la graduatoria pubblica con i soli vincitori (prot. 518452) non risulta tra i dati attualmente disponibili da URP", r)

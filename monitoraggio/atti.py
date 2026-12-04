@@ -591,6 +591,20 @@ def elenco_atti(conn, dal: str | None = None, al: str | None = None, con_senza_e
             altri = sol_utilizzi.get((r["bando_id"], r.get("codice_sotto")), set()) - ({r["protocollo"]} if r.get("protocollo") else set())
             r["utilizzi_sol_codice"] = len(altri)
 
+    # graduatorie pubblicate su URP senza numero e data di protocollo: l'atto c'è ma non si può abbinare per protocollo
+    urp_senza_prot: dict = defaultdict(list)
+    for d in conn.execute(
+            "SELECT s.bando_id, d.titolo, d.url FROM documento d JOIN scheda s ON s.id = d.scheda_id WHERE s.fonte = 'urp' "
+            "AND s.presente = 1 AND d.presente = 1 AND d.categoria = 'graduatoria' AND d.protocollo IS NULL AND s.bando_id IS NOT NULL"):
+        urp_senza_prot[d["bando_id"]].append({"sede": codice_sotto(d["titolo"]), "url": d["url"]})
+    for r in righe:
+        if r["atto"] == "graduatoria" and r["fonti"]["urp"]["stato"] == MANCANTE and r.get("bando_id") is not None:
+            sede = str(r.get("codice_sotto") or "").lstrip("0")
+            doc_urp = next((x for x in urp_senza_prot.get(r["bando_id"], [])
+                            if x["sede"] is None or not sede or str(x["sede"]).lstrip("0") == sede), None)
+            if doc_urp:
+                r["fonti"]["urp"].update(senza_protocollo=True, testo="senza protocollo", url=doc_urp["url"] or r["fonti"]["urp"].get("url"))
+
     for r in righe:
         if r["bando_id"] is not None:
             r["rdp"], r["rdp_origine"] = rdp_riga(r["bando_id"], r.get("codice_sotto"))

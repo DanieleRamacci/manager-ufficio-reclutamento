@@ -8,6 +8,7 @@
     const fonti = { sol: "Selezioni Online", urp: "URP", segreteria: "file di riepilogo della segreteria" };
     Object.entries(fonti).forEach(([chiave, nome]) => {
       if (riga.fonti?.[chiave]?.stato !== "mancante") return;
+      if (riga.fonti[chiave].senza_protocollo) { rilievi.push(`${atto}${rif} è pubblicata su ${nome} senza numero e data di protocollo`); return; }
       rilievi.push(`${atto}${rif} non risulta tra i dati attualmente disponibili da ${nome}`);
     });
     return [...new Set(rilievi.filter(Boolean))];

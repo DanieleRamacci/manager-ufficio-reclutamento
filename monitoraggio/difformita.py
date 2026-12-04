@@ -32,7 +32,10 @@ def rilievi(riga: dict) -> list[str]:
     rif = f" (prot. {riga['protocollo']})" if riga.get("protocollo") else ""
     n_sol = riga.get("utilizzi_sol_codice") or 0
     for chiave, nome in FONTI.items():
-        if (riga.get("fonti") or {}).get(chiave, {}).get("stato") == atti.MANCANTE:
+        cella = (riga.get("fonti") or {}).get(chiave, {})
+        if cella.get("stato") == atti.MANCANTE and cella.get("senza_protocollo"):
+            testi.append(f"{atto}{rif} è pubblicata su {nome} senza numero e data di protocollo")
+        elif cella.get("stato") == atti.MANCANTE:
             testo = f"{atto}{rif} non risulta tra i dati attualmente disponibili da {nome}"
             if chiave == "sol" and n_sol:
                 testo += f" (per questo codice su Selezioni Online risulta{'no' if n_sol > 1 else ''} già {n_sol} utilizz{'i' if n_sol > 1 else 'o'})"
@@ -272,7 +275,9 @@ def _presente(riga: dict, fonte: str) -> bool:
 def _correzione_accertata(testo: str, riga: dict) -> bool:
     """Un rilievo sparito conta come corretto solo con una prova: una lettura fallita o un file non caricato lo fanno sparire senza esserlo."""
     if "non risulta tra i dati" in testo:
-        return next((_presente(riga, f) for f, nome in FONTI.items() if testo.endswith(f"da {nome}") or f"da {nome} (" in testo), False)
+        # su URP senza protocollo: il rilievo resta, ma con il testo preciso («senza numero e data di protocollo»)
+        return next((_presente(riga, f) or bool((riga.get("fonti") or {}).get(f, {}).get("senza_protocollo"))
+                     for f, nome in FONTI.items() if testo.endswith(f"da {nome}") or f"da {nome} (" in testo), False)
     if "non allegata su SOL" in testo or "senza documento pubblico" in testo:
         return _presente(riga, "sol")
     if testo.startswith("protocollo diverso"):
