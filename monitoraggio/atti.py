@@ -7,7 +7,7 @@ import re
 from collections import defaultdict
 from datetime import date, timedelta
 
-from . import config, profili, protocollo_email, punteggi, referenti, segreteria
+from . import config, errori_lettura, profili, protocollo_email, punteggi, referenti, segreteria
 from .collegamento import _da_confrontare
 from . import sedi
 from .fonti.sol import url_punteggi
@@ -662,6 +662,11 @@ def elenco_atti(conn, dal: str | None = None, al: str | None = None, con_senza_e
         r["incompleto"] = any(c["stato"] == MANCANTE for c in r["fonti"].values())
         r["difforme"] = r["incompleto"] or bool(r["note"]) or any(s["note"] for s in r.get("sedi") or [])
         r["protocollo_diverso"] = any(n.startswith("protocollo diverso") for n in r["note"])
+    corretti_a_mano = errori_lettura.dati_corretti(conn)  # «i dati sono giusti, sbaglia il software»: non è una difformità
+    for r in righe if corretti_a_mano else ():
+        s = corretti_a_mano.get(errori_lettura.chiave_atto(r.get("numero_bando"), r.get("codice"), r["atto"], r.get("protocollo"), r.get("data")))
+        if s:
+            r.update(dati_corretti=s, difforme=False, incompleto=False, protocollo_diverso=False)
     attesa = {f["fonte"] for f in fonti_in_attesa(conn)}
     if attesa:  # con una fonte incompleta un atto "mancante" non vuol dire niente
         for r in righe:

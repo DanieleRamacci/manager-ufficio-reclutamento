@@ -6,7 +6,7 @@ import sqlite3
 from . import config
 from .normalizza import AGGIUNTA_TIPOLOGIE, ANCORA_SCORRIMENTI, codice_sede, nota_sottotipo
 
-SCHEMA_VERSION = 37
+SCHEMA_VERSION = 38
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -379,6 +379,29 @@ CREATE TABLE IF NOT EXISTS richiesta_deserto (
     esito TEXT NOT NULL CHECK (esito IN ('inviata', 'prova')),
     utente TEXT,
     quando TEXT NOT NULL
+);
+
+-- errori di lettura del software segnalati a mano (richiesta dell'utente del 2026-12-09, spec 013 US9)
+CREATE TABLE IF NOT EXISTS errore_lettura (
+    id INTEGER PRIMARY KEY,
+    numero_bando TEXT NOT NULL,
+    codice TEXT NOT NULL DEFAULT '',
+    atto TEXT NOT NULL DEFAULT '',
+    protocollo TEXT NOT NULL DEFAULT '',
+    data TEXT NOT NULL DEFAULT '',
+    fonti TEXT NOT NULL DEFAULT '[]',
+    cosa TEXT NOT NULL DEFAULT '[]',
+    atto_corretto TEXT,
+    dati_corretti INTEGER NOT NULL DEFAULT 0,
+    url TEXT,
+    nota TEXT NOT NULL DEFAULT '',
+    letto TEXT NOT NULL DEFAULT '{}',
+    utente TEXT,
+    origine TEXT NOT NULL DEFAULT 'dashboard',
+    quando TEXT NOT NULL,
+    stato TEXT NOT NULL DEFAULT 'aperto' CHECK (stato IN ('aperto', 'risolto')),
+    risolto_da TEXT,
+    risolto_il TEXT
 );
 
 CREATE TABLE IF NOT EXISTS richiesta_verifica (
@@ -822,6 +845,8 @@ def inizializza(conn: sqlite3.Connection) -> None:
             _migra_profili_senza_livello(conn)
         if riga["versione"] < 27:
             _migra_testi_graduatoria(conn)
+        if riga["versione"] < 38:
+            _riclassifica_scorrimenti(conn)
         conn.execute("UPDATE schema_version SET versione = ?", (SCHEMA_VERSION,))
 
 
@@ -848,6 +873,17 @@ def _migra_categorie_documento(conn) -> None:
         if cat != d["categoria"] and cat in ("deserto", "revocato"):
             conn.execute("UPDATE documento SET categoria = ?, sottotipo = NULL, sottotipo_ordinale = NULL, sottotipo_origine = NULL "
                          "WHERE id = ?", (cat, d["id"]))
+
+
+def _riclassifica_scorrimenti(conn) -> None:
+    """Versione 38: scorrimenti scritti in altro modo («Graduatoria - utilizzo», «Utiizzo graduatoria», «scrrimento»)
+    valgono da subito, senza aspettare la raccolta."""
+    from .classifica import classifica
+    for d in conn.execute("SELECT id, titolo, tipo_fonte, categoria FROM documento WHERE categoria IN ('graduatoria', 'altro')").fetchall():
+        cat, sotto, ordinale = classifica(d["titolo"], d["tipo_fonte"])
+        if cat == "scorrimento":
+            conn.execute("UPDATE documento SET categoria = 'scorrimento', sottotipo = ?, sottotipo_ordinale = ?, sottotipo_origine = 'titolo' "
+                         "WHERE id = ?", (sotto, ordinale, d["id"]))
 
 
 def _migra_profili_senza_livello(conn) -> None:

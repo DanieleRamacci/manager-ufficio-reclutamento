@@ -125,7 +125,7 @@
         ...(conta(r => !App.ATTI_CON_SCHEDA.includes(r.atto)) ? [["altro", "Altri atti", conta(r => !App.ATTI_CON_SCHEDA.includes(r.atto)), contaD(r => !App.ATTI_CON_SCHEDA.includes(r.atto))]] : []),
         ["correzioni", "Correzioni", null, 0], ["comunicazioni", "Comunicazioni", null, 0],
         ...(m.segnalazioni.totali || m.posta.portale_referenti ? [["segnalazioni", "Segnalazioni", m.segnalazioni.totali, m.segnalazioni.aperte]] : []),
-        ["riepilogo", "Riepilogo e revisione", null, 0], ["preparazione", "File ed email", null, 0], ["versioni", chiuso ? "Dati salvati" : "Versioni", m.fotografia.versioni.length, 0]];
+        ["errori", "Errori di lettura", null, 0], ["riepilogo", "Riepilogo e revisione", null, 0], ["preparazione", "File ed email", null, 0], ["versioni", chiuso ? "Dati salvati" : "Versioni", m.fotografia.versioni.length, 0]];
       $("contenuto").innerHTML = `
         <div class="small"><a href="/monitoraggio/mensili">← Monitoraggi</a> <span class="muted">/ <span class="mono">${esc(m.id)}</span></span></div>
         ${avvisoAttesa(m.fonti_in_attesa)}
@@ -169,6 +169,7 @@
       if (s === "correzioni") return schedaCorrezioni();
       if (s === "comunicazioni") return schedaComunicazioni();
       if (s === "segnalazioni") return schedaSegnalazioni();
+      if (s === "errori") return schedaErrori().catch(err => toast(err.message));
       if (s === "preparazione") return schedaPreparazione();
       if (s === "riepilogo") return schedaRiepilogo();
       schedaVersioni();
@@ -239,6 +240,65 @@
         return contieneTesto(f.q, `${r.numero_bando} ${r.codice} ${r.titolo_bando} ${r.n_gestione} ${r.protocollo} ${ATTI[r.atto] || r.atto} ${(r.rilievi || []).join(" ")} ${(r.rdp || []).map(p => `${p.nome} ${p.cognome} ${p.email}`).join(" ")}`);
       });
     }
+    // Errori di lettura del software (richiesta del 2026-12-09): i dati sono giusti, il software li ha letti male
+    function cellaErrore(r) {
+      const d = r.dati_corretti, i = stato.atti.righe.indexOf(r);
+      const segno = d ? `<div style="margin-top:4px"><span class="pillola p-ok" title="${esc((d.cosa || []).map(c => stato.coseErrore?.[c] || c).join(" · "))}${d.nota ? " — " + esc(d.nota) : ""}">dati corretti: errore di lettura</span> <span class="muted small">${esc(d.utente || "")} il ${ora(d.quando)}</span></div>` : "";
+      return `${segno}${stato.m.stato === "chiuso" ? "" : `<div class="solo-admin" style="margin-top:5px"><button type="button" class="piccolo" data-errore-lettura="${i}" title="I dati sulle fonti sono giusti ma il software non li ha letti bene: segnalo cosa">Errore di lettura…</button></div>`}`;
+    }
+    async function finestraErrore(r) {
+      const meta = await chiama("/api/errori-lettura?stato=aperto");
+      stato.coseErrore = meta.cose;
+      const fontiRiga = r ? Object.entries(r.fonti || {}).filter(([, c]) => c.stato === "mancante" || c.stato === "presente").map(([k]) => k) : [];
+      const link = r ? (Object.values(r.fonti || {}).find(c => c.stato === "presente" && c.url)?.url || r.fonti?.urp?.url || "") : "";
+      const spunte = (nome, voci, scelte = []) => Object.entries(voci).map(([k, t]) => `<label class="spunta" style="display:flex;gap:6px;margin:3px 0"><input type="checkbox" name="${nome}" value="${k}"${scelte.includes(k) ? " checked" : ""}> ${esc(t)}</label>`).join("");
+      const o = apriFinestra(`<header><b>${r ? `Errore di lettura · ${esc(r.codice || r.numero_bando)} · ${esc(ATTI[r.atto] || r.atto)}${r.protocollo ? ` · prot. ${esc(r.protocollo)}` : ""}` : "Atto non rilevato dal software"}</b></header><div class="corpo">
+        <p class="small muted" style="margin-top:0">Serve a correggere il software: si salva cosa il sistema ha letto (titolo, tipo, protocollo, data, link) e cosa non va. Niente dati dei candidati nella nota.</p>
+        ${r ? "" : `<div class="riga"><label>Numero del bando <input id="el-numero" placeholder="367.580" style="width:120px"></label><label>Codice o sede <input id="el-codice" placeholder="facoltativo" style="width:160px"></label>
+          <label>Protocollo <input id="el-prot" placeholder="facoltativo" style="width:110px"></label></div>`}
+        <fieldset><legend class="small"><b>Cosa non ha letto bene</b></legend>${spunte("cosa", meta.cose, r && r.con_difformita ? ["rilievo_sbagliato"] : r ? [] : ["non_riconosciuto"])}</fieldset>
+        <fieldset><legend class="small"><b>Su quale fonte</b></legend><div class="riga">${spunte("fonti", meta.fonti, fontiRiga.filter(f => r?.fonti?.[f]?.stato === "mancante"))}</div></fieldset>
+        <div class="riga" style="margin-top:6px"><label>Il tipo giusto è <select id="el-atto"><option value="">(non cambia)</option>${Object.entries(meta.atti).map(([k, t]) => `<option value="${k}"${!r && k === "scorrimento" ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></label></div>
+        <label style="display:block;margin-top:6px">Link al documento <input id="el-url" value="${esc(link)}" style="width:100%"></label>
+        <label style="display:block;margin-top:6px">Nota (come è scritto sulla fonte, cosa doveva leggere) <textarea id="el-nota" rows="3" style="width:100%" maxlength="1000"></textarea></label>
+        ${r ? `<label class="spunta" style="display:flex;gap:6px;margin-top:8px"><input type="checkbox" id="el-corretti"${r.con_difformita ? " checked" : ""}> <span><b>I dati sulle fonti sono giusti</b>: la riga non è più una difformità e non parte l'email ai referenti</span></label>` : ""}
+        </div><footer><button type="button" id="el-no">Annulla</button><button class="primario" type="button" id="el-si">Segnala</button></footer>`);
+      const valori = (nome) => [...o.querySelectorAll(`input[name=${nome}]:checked`)].map(x => x.value);
+      o.querySelector("#el-no").onclick = chiudiFinestra;
+      o.querySelector("#el-si").onclick = async () => {
+        const dati = r ? { numero_bando: r.numero_bando, codice: r.codice, atto: r.atto, protocollo: r.protocollo, data: r.data, dati_corretti: o.querySelector("#el-corretti").checked }
+          : { numero_bando: o.querySelector("#el-numero").value, codice: o.querySelector("#el-codice").value, protocollo: o.querySelector("#el-prot").value };
+        try {
+          await chiama("/api/errori-lettura", corpoJson("POST", { ...dati, cosa: valori("cosa"), fonti: valori("fonti"), atto_corretto: o.querySelector("#el-atto").value,
+            url: o.querySelector("#el-url").value, nota: o.querySelector("#el-nota").value }));
+          chiudiFinestra(); toast("Errore di lettura segnalato"); await dettaglio();
+        } catch (err) { toast(err.message); }
+      };
+    }
+    async function schedaErrori() {
+      $("corpo-scheda").innerHTML = `<section><p class="muted">Caricamento…</p></section>`;
+      const d = await chiama("/api/errori-lettura");
+      stato.coseErrore = d.cose;
+      const nomiFonti = (f) => (f || []).map(x => esc(d.fonti[x] || x)).join(", ");
+      $("corpo-scheda").innerHTML = `<section><div class="tra"><p class="muted small" style="margin:0">Casi in cui i dati sulle fonti sono giusti ma il software non li ha letti bene (di tutti i mesi). Il report raccoglie quelli aperti, con come li ha letti il sistema: è il file da dare a chi corregge il software.</p>
+        <div class="riga solo-admin"><button type="button" id="el-nuovo">Segnala un atto non rilevato…</button><a class="pulsante primario" href="/api/errori-lettura/report" download>Scarica il report (aperti)</a><a class="pulsante" href="/api/errori-lettura/report?tutti=1" download>Report completo</a></div></div>
+        <div class="scroll" style="margin-top:10px"><table style="min-width:1000px"><thead><tr><th>Data</th><th>Bando</th><th>Cosa</th><th>Fonti</th><th>Letto dal sistema</th><th>Nota</th><th>Stato</th></tr></thead><tbody>
+        ${d.errori.map(x => `<tr><td style="white-space:nowrap">${ora(x.quando)}<div class="muted small">${esc(x.utente || "")}</div></td>
+          <td><b>${esc(x.codice || x.numero_bando)}</b><div class="small">${esc(d.atti[x.atto] || x.atto || "atto non rilevato")}${x.protocollo ? ` · <span class="mono">${esc(x.protocollo)}</span>` : ""}</div>${x.atto_corretto ? `<div class="small">tipo giusto: <b>${esc(d.atti[x.atto_corretto] || x.atto_corretto)}</b></div>` : ""}${x.dati_corretti ? `<span class="pillola p-ok">dati corretti</span>` : ""}</td>
+          <td class="small"><ul class="rilievi">${x.cosa.map(c => `<li>${esc(d.cose[c] || c)}</li>`).join("")}</ul></td><td class="small">${nomiFonti(x.fonti) || "—"}</td>
+          <td class="small">${x.letto.map(l => `<div>${esc(d.fonti[l.fonte] || l.fonte)}: «${esc(l.titolo)}» → ${esc(l.tipo_letto)}${l.protocollo ? ` · ${esc(l.protocollo)}` : ""}${l.url ? ` <a href="${esc(l.url)}" target="_blank" rel="noopener">↗</a>` : ""}</div>`).join("") || `<span class="muted2">nessun documento trovato</span>`}${x.url ? `<div><a href="${esc(x.url)}" target="_blank" rel="noopener">documento indicato ↗</a></div>` : ""}</td>
+          <td class="small">${esc(x.nota)}</td>
+          <td><span class="pillola ${x.stato === "risolto" ? "p-ok" : "p-warn"}">${x.stato === "risolto" ? "risolto" : "aperto"}</span><div class="solo-admin riga" style="margin-top:5px"><button type="button" class="piccolo" data-el-stato="${x.id}" data-valore="${x.stato !== "risolto"}">${x.stato === "risolto" ? "Riapri" : "Risolto"}</button><button type="button" class="piccolo togli" data-el-togli="${x.id}">Elimina</button></div></td></tr>`).join("") || `<tr><td colspan="7" class="muted">Nessun errore di lettura segnalato.</td></tr>`}
+        </tbody></table></div></section>`;
+      $("el-nuovo").onclick = () => finestraErrore(null).catch(err => toast(err.message));
+      document.querySelectorAll("[data-el-stato]").forEach(b => b.onclick = async () => {
+        try { await chiama(`/api/errori-lettura/${b.dataset.elStato}`, corpoJson("PUT", { risolto: b.dataset.valore === "true" })); await dettaglio(); } catch (err) { toast(err.message); }
+      });
+      document.querySelectorAll("[data-el-togli]").forEach(b => b.onclick = async () => {
+        if (!confirm("Eliminare questa segnalazione? Se diceva che i dati sono giusti, la riga torna a essere una difformità.")) return;
+        try { await chiama(`/api/errori-lettura/${b.dataset.elTogli}`, { method: "DELETE" }); await dettaglio(); } catch (err) { toast(err.message); }
+      });
+    }
     function cellaComunicazione(r) {
       const c = r.comunicazione, chiuso = stato.m.stato === "chiuso", x = App.partiComunicazione(c);
       if (!x.azionabile) return `<td>${x.pillola}${x.storico}</td>`;
@@ -294,7 +354,7 @@
           <td style="min-width:170px"><b>${esc(r.codice || r.numero_bando)}</b>${r.sede_da_abbinare ? ` <span class="pillola p-warn" title="Non si riesce a capire con certezza a quale sotto-bando si riferisce quest'atto: i punteggi di una singola sede non vengono attribuiti alla riga">sede da abbinare</span>` : ""}<div class="muted2 small" style="max-width:240px">${esc(r.titolo_bando)}</div>${r.coordinatore ? `<div class="small" title="Coordina il profilo ${esc(r.coordinatore.profilo)}">Coordinatore: ${esc(r.coordinatore.email)}</div>` : ""}</td><td>${chipTipologia(r.tipologia)}</td><td class="mono small">${esc(r.n_gestione)}</td>
           <td>${esc(ATTI[r.atto] || r.atto)}${r.sottotipo && r.sottotipo !== "non_specificato" ? ` <span class="chip t-altro">${esc(r.sottotipo)}</span>` : ""}${chipSubentro(r)}${r.persone ? `<div class="muted2 small">${r.persone} persone nel file segreteria</div>` : ""}${celleCandidati(r)}</td>
           <td class="mono small">${esc(r.protocollo)}</td>${cellaFonte(r, "sol")}${cellaFonte(r, "urp")}${cellaFonte(r, "segreteria")}
-          <td style="min-width:240px">${r.sblocco_graduatoria ? `<div style="margin-bottom:4px"><span class="pillola p-warn" title="La graduatoria è su Selezioni Online ma il protocollo non è valorizzato: se il referente non riesce a premere il pulsante, va sbloccata">graduatoria da sbloccare</span></div>` : ""}${cellaRilievi(r) || (r.comunicazione.stato === "in_attesa" ? `<span class="muted2">Non ancora confrontabile</span>` : r.punteggi_da_verificare ? `<span class="muted2">Fonti in regola</span>` : `<span style="color:var(--ok)" class="small">Nessuna difformità</span>`)}${r.punteggi_da_verificare ? `<div class="etichetta small" style="margin-top:4px">Punteggi da verificare: V, I e protocolli non ancora controllati</div>` : ""}</td>
+          <td style="min-width:240px">${r.sblocco_graduatoria ? `<div style="margin-bottom:4px"><span class="pillola p-warn" title="La graduatoria è su Selezioni Online ma il protocollo non è valorizzato: se il referente non riesce a premere il pulsante, va sbloccata">graduatoria da sbloccare</span></div>` : ""}${cellaRilievi(r) || (r.comunicazione.stato === "in_attesa" ? `<span class="muted2">Non ancora confrontabile</span>` : r.punteggi_da_verificare ? `<span class="muted2">Fonti in regola</span>` : `<span style="color:var(--ok)" class="small">Nessuna difformità</span>`)}${r.punteggi_da_verificare ? `<div class="etichetta small" style="margin-top:4px">Punteggi da verificare: V, I e protocolli non ancora controllati</div>` : ""}${cellaErrore(r)}</td>
           ${cellaRdp(r)}${cellaComunicazione(r)}</tr>${sottoRigheSedi(r)}`).join("") || `<tr><td colspan="12" class="muted">Nessun atto con questi filtri.</td></tr>`}
         </tbody></table></div></section>`;
       const aggiorna = () => { f.tipologia = $("f-tip").value; f.comunicazione = $("f-com").value; f.solo = $("f-solo").checked; f.q = $("f-q").value; const pos = $("f-q").selectionStart; schedaAtti(); $("f-q").focus(); $("f-q").setSelectionRange(pos, pos); };
@@ -305,6 +365,7 @@
       collegaRdp(corpo); collegaCandidati(corpo, 12); mostraCandidati();
       corpo.querySelectorAll(".apri-messaggio").forEach(b => b.onclick = () => apriMessaggio(b.dataset.c));
       corpo.querySelectorAll("[data-verifica-atto]").forEach(b => b.onclick = () => verificaDaAtti(Number(b.dataset.verificaAtto)));
+      corpo.querySelectorAll("[data-errore-lettura]").forEach(b => b.onclick = () => finestraErrore(stato.atti.righe[Number(b.dataset.erroreLettura)]).catch(err => toast(err.message)));
       corpo.querySelectorAll(".spunta-inviata").forEach(c => c.onchange = async () => {
         try { await chiama(`/api/monitoraggi/${m.mese}/solleciti/${encodeURIComponent(c.dataset.c)}`, corpoJson("PUT", { inviata: c.checked })); await dettaglio(); }
         catch (err) { toast(err.message); }

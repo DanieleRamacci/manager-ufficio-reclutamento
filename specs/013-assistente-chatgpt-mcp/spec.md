@@ -28,6 +28,14 @@
   - invia le email per le difformità e fa segnalazioni;
   - non vede i punteggi nel sito, ma ha i link a SOL e alla pagina dei punteggi di SOL, che potrà aprire se l'amministratore lo abilita su SOL.
 
+## Anticipato nella dashboard (2026-12-09)
+
+Su richiesta dell'utente la parte di US9 che non dipende da ChatGPT è già nel sito (schema 38, tabella `errore_lettura`):
+- su ogni atto del monitoraggio c'è il pulsante «Errore di lettura…»: si spunta cosa il software non ha letto bene, la fonte, il tipo giusto e il link, e si può indicare che i dati sono giusti. In quel caso la riga non è più una difformità, non parte l'email e il registro la conta come corretta;
+- la scheda «Errori di lettura» elenca le segnalazioni di tutti i mesi, permette di segnalare un atto non rilevato e di scaricare il report in Markdown per correggere il software.
+
+Nello stesso giorno: le rettifiche di graduatoria sono seguite come graduatorie e scorrimenti (difformità ed email ai referenti), e gli scorrimenti scritti come «Graduatoria - utilizzo», «Utiizzo graduatoria» o «scrrimento» sono riconosciuti.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Collegare ChatGPT al sito (Priority: P1)

@@ -2,13 +2,13 @@
   const emailRdp = (righe) => [...new Set(righe.flatMap(r => (r.rdp || []).map(p => (p.email || "").trim()).filter(Boolean)))];
 
   function rilievi(riga) {
-    const atto = riga.atto === "graduatoria" ? "la graduatoria pubblica con i soli vincitori" : "il provvedimento di assunzione idoneo (scorrimento/utilizzo della graduatoria)";
+    const atto = riga.atto === "graduatoria" ? "la graduatoria pubblica con i soli vincitori" : riga.atto === "rettifica" ? "la rettifica della graduatoria" : "il provvedimento di assunzione idoneo (scorrimento/utilizzo della graduatoria)";
     const rilievi = [...(riga.note || [])];
     const rif = riga.protocollo ? ` (prot. ${riga.protocollo})` : "";
     const fonti = { sol: "Selezioni Online", urp: "URP", segreteria: "file di riepilogo della segreteria" };
     Object.entries(fonti).forEach(([chiave, nome]) => {
       if (riga.fonti?.[chiave]?.stato !== "mancante") return;
-      if (riga.fonti[chiave].senza_protocollo) { rilievi.push(`${atto}${rif} è pubblicata su ${nome} senza numero e data di protocollo`); return; }
+      if (riga.fonti[chiave].senza_protocollo) { rilievi.push(`${atto}${rif} è pubblicat${riga.atto === "scorrimento" ? "o" : "a"} su ${nome} senza numero e data di protocollo`); return; }
       rilievi.push(`${atto}${rif} non risulta tra i dati attualmente disponibili da ${nome}`);
     });
     return [...new Set(rilievi.filter(Boolean))];

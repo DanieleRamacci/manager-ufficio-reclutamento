@@ -23,9 +23,10 @@ REGOLE_CATEGORIA = [
         r"nessun\w*\s+(?:candidat|vincitor|idone)",
     ]),
     ("scorrimento", [
-        r"scorriment",
+        r"sc\w{0,2}?r+i?ment",  # anche scritto male: «scrrimento», «scorimento» (richiesta dell'utente, 2026-12-09)
         r"subentr",
-        r"utilizz\w*\b.{0,40}graduatori",
+        r"ut\w{0,3}?z+\w*\b.{0,40}graduatori",  # utilizzo / utlizzo / utilzzo della graduatoria
+        r"graduatori\w*\W{0,5}(?:di\s+|per\s+)?ut\w{0,3}?z+",  # «Graduatoria - utilizzo», «Graduatoria utilizzo scorrimento»
         r"assunzion\w*\b.{0,60}idone",
     ]),
     ("graduatoria", [r"graduatori", r"pubblicazion\w*\b.{0,30}\bvincit(?:or|ric)"]),
@@ -59,7 +60,7 @@ REGOLE_SOTTOTIPO = [
         r"\d+\s*°\s*scorriment",
         r"nuovo\s+scorriment",
     ]),
-    ("utilizzo", [r"utilizz\w*\b.{0,40}graduatori"]),
+    ("utilizzo", [r"ut\w{0,3}?z+\w*\b.{0,40}graduatori", r"graduatori\w*\W{0,5}(?:di\s+|per\s+)?ut\w{0,3}?z+"]),
 ]
 
 ORDINALI = {"second": 2, "terz": 3, "quart": 4, "quint": 5, "sest": 6}

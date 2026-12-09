@@ -14,7 +14,9 @@ from .fonti.http import Client
 
 log = logging.getLogger(__name__)
 APERTA, CORRETTA, DA_CONTROLLARE = "aperta", "corretta", "da_controllare"
-ATTI_SEGUITI = ("graduatoria", "scorrimento")
+ATTI_SEGUITI = ("graduatoria", "scorrimento", "rettifica")  # rettifiche: richiesta dell'utente del 2026-12-09
+NOME_ATTO = {"graduatoria": "la graduatoria pubblica con i soli vincitori", "rettifica": "la rettifica della graduatoria",
+             "scorrimento": "il provvedimento di assunzione idoneo (scorrimento/utilizzo della graduatoria)"}
 FONTI = {"sol": "Selezioni Online", "urp": "URP", "segreteria": "file di riepilogo della segreteria"}
 
 _lock = threading.Lock()
@@ -27,14 +29,14 @@ def _adesso() -> str:
 
 def rilievi(riga: dict) -> list[str]:
     """Come rilievi() in solleciti.js."""
-    atto = "la graduatoria pubblica con i soli vincitori" if riga["atto"] == "graduatoria" else "il provvedimento di assunzione idoneo (scorrimento/utilizzo della graduatoria)"
+    atto = NOME_ATTO.get(riga["atto"], NOME_ATTO["scorrimento"])
     testi = list(riga.get("note") or [])
     rif = f" (prot. {riga['protocollo']})" if riga.get("protocollo") else ""
     n_sol = riga.get("utilizzi_sol_codice") or 0
     for chiave, nome in FONTI.items():
         cella = (riga.get("fonti") or {}).get(chiave, {})
         if cella.get("stato") == atti.MANCANTE and cella.get("senza_protocollo"):
-            testi.append(f"{atto}{rif} è pubblicata su {nome} senza numero e data di protocollo")
+            testi.append(f"{atto}{rif} è pubblicat{'o' if riga['atto'] == 'scorrimento' else 'a'} su {nome} senza numero e data di protocollo")
         elif cella.get("stato") == atti.MANCANTE:
             testo = f"{atto}{rif} non risulta tra i dati attualmente disponibili da {nome}"
             if chiave == "sol" and n_sol:
@@ -274,6 +276,8 @@ def _presente(riga: dict, fonte: str) -> bool:
 
 def _correzione_accertata(testo: str, riga: dict) -> bool:
     """Un rilievo sparito conta come corretto solo con una prova: una lettura fallita o un file non caricato lo fanno sparire senza esserlo."""
+    if riga.get("dati_corretti"):  # verificato a mano: i dati sono giusti, era un errore di lettura del software
+        return True
     if "non risulta tra i dati" in testo:
         # su URP senza protocollo: il rilievo resta, ma con il testo preciso («senza numero e data di protocollo»)
         return next((_presente(riga, f) or bool((riga.get("fonti") or {}).get(f, {}).get("senza_protocollo"))

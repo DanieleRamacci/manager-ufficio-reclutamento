@@ -15,7 +15,7 @@ from pathlib import Path
 from flask import Blueprint, jsonify, redirect, request, send_file, send_from_directory
 from werkzeug.utils import secure_filename
 
-from . import accessibilita, atti, collegamento, compat, comunicazioni, config, db, deserti, difformita, esporta, impostazioni, notifiche, posta, protocollo_email, punteggi, referenti, segreteria, sol_sessione, utenti
+from . import accessibilita, atti, collegamento, compat, comunicazioni, config, db, deserti, difformita, errori_lettura, esporta, impostazioni, notifiche, posta, protocollo_email, punteggi, referenti, segreteria, sol_sessione, utenti
 
 # esito dell'ultima verifica dei punteggi (solo conteggi, in memoria)
 ULTIMA_VERIFICA: dict = {}
@@ -810,6 +810,55 @@ def crea_blueprint(protezione=lambda f: f, utente_corrente=lambda: None,
                 return jsonify({"error": str(e)}), 400
         finally:
             conn.close()
+
+    @bp.route("/api/errori-lettura", methods=["GET", "POST"])
+    @protezione
+    @solo_admin
+    def api_errori_lettura():
+        """Errori di lettura del software segnalati a mano (richiesta del 2026-12-09): elenco e nuova segnalazione."""
+        conn = _conn()
+        try:
+            if request.method == "GET":
+                return jsonify({"errori": errori_lettura.elenco(conn, request.args.get("stato") or None),
+                                "cose": errori_lettura.COSE, "fonti": errori_lettura.FONTI, "atti": errori_lettura.ATTI})
+            try:
+                esito = errori_lettura.segnala(conn, request.get_json(silent=True) or {}, utente_corrente())
+            except ValueError as e:
+                return jsonify({"error": str(e)}), 400
+            threading.Thread(target=difformita.sincronizza_tutti, args=("errore di lettura segnalato",), daemon=True).start()  # il registro si allinea in background
+            return jsonify(esito)
+        finally:
+            conn.close()
+
+    @bp.route("/api/errori-lettura/<int:id_errore>", methods=["PUT", "DELETE"])
+    @protezione
+    @solo_admin
+    def api_errore_lettura(id_errore: int):
+        conn = _conn()
+        try:
+            if request.method == "DELETE":
+                fatto = errori_lettura.elimina(conn, id_errore)
+            else:
+                fatto = errori_lettura.imposta_stato(conn, id_errore, bool((request.get_json(silent=True) or {}).get("risolto")), utente_corrente())
+        finally:
+            conn.close()
+        if not fatto:
+            return jsonify({"error": "Segnalazione non trovata"}), 404
+        threading.Thread(target=difformita.sincronizza_tutti, args=("errore di lettura aggiornato",), daemon=True).start()  # il registro si allinea in background
+        return jsonify({"ok": True})
+
+    @bp.get("/api/errori-lettura/report")
+    @protezione
+    @solo_admin
+    def api_report_errori_lettura():
+        """Il report da dare a chi sviluppa il software (Markdown), senza dati dei candidati."""
+        conn = _conn()
+        try:
+            testo = errori_lettura.report(conn, solo_aperti=request.args.get("tutti") != "1")
+        finally:
+            conn.close()
+        nome = f"errori-lettura-{datetime.now().strftime('%Y-%m-%d')}.md"
+        return send_file(io.BytesIO(testo.encode("utf-8")), mimetype="text/markdown; charset=utf-8", as_attachment=True, download_name=nome)
 
     @bp.post("/api/esporta-excel")
     @protezione
