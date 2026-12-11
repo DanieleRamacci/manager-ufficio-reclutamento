@@ -13,13 +13,14 @@ from datetime import date
 
 import openpyxl
 from openpyxl.comments import Comment
-from openpyxl.styles import PatternFill
+from openpyxl.styles import Border, PatternFill, Side
 
 from . import (atti, comunicazioni, estrazione_sol, excel_mese, mensile, punteggi, revisione, scorrimenti_compilato,
                verifica_file)
 from .normalizza import protocollo as norm_protocollo
 
 ARANCIONE = "FFD59E"
+BLOCCHI = ("DDEBF7", "E2EFDA")  # azzurro e verde chiari, a blocchi alterni per bando (richiesta del 2026-12-11)
 TIPOLOGIE_EXCEL = {"subentro": "Subentro", "scorrimento": "Scorrimento", "cessazione": "Scorrimento per cessazione del vincitore dopo i 6 mesi"}
 _ROMANI = {"I": 1, "II": 2, "III": 3, "IV": 4, "V": 5, "VI": 6, "VII": 7, "VIII": 8}
 _LIVELLO = re.compile(r"\b(VIII|VII|VI|IV|V|III|II|I)\s*(?:°\s*)?livello|livello\s+(VIII|VII|VI|IV|V|III|II|I)\b", re.I)
@@ -38,6 +39,43 @@ def _commento(testi: list[str]) -> Comment:
     c = Comment("\n".join(f"• {t}" for t in dict.fromkeys(testi)), "Monitoraggio")
     c.width, c.height = 420, min(60 + 18 * len(testi), 320)
     return c
+
+
+def _ordine_graduatoria(v: dict) -> tuple:
+    """In ordine di graduatoria come su Selezioni Online; chi non ha la posizione dopo, per punteggio."""
+    posizione = verifica_file.punteggio_numero(v.get("posizione"))
+    return (posizione is None, posizione or 0, -(verifica_file.punteggio_numero(v.get("punteggio")) or 0))
+
+
+def _per_bando(candidati: list[dict]) -> list[dict]:
+    """I candidati raggruppati per codice del bando (nell'ordine in cui compare), ognuno in ordine di graduatoria."""
+    codici = list(dict.fromkeys(v["codice_bando"] for v in candidati))
+    return [v for c in codici for v in sorted((x for x in candidati if x["codice_bando"] == c), key=_ordine_graduatoria)]
+
+
+def _colora_blocchi(ws, prima: int = 3) -> None:
+    """Le righe dello stesso bando (prima colonna) formano un blocco: colori alterni e una riga di separazione sopra ogni blocco.
+    Le righe in arancione (dati mancanti) o in giallo restano come sono."""
+    ultima = next((r for r in range(prima, ws.max_row + 1) if "TOTALE" in str(ws.cell(r, 1).value or "").upper()), ws.max_row + 1) - 1
+    colonne = max((c for c in range(1, ws.max_column + 1) if ws.cell(2, c).value not in (None, "")), default=ws.max_column)
+    riservati = (ARANCIONE, punteggi.GIALLO_EXCEL)
+    precedente, indice = object(), -1
+    bordo = Side(style="medium", color="7F7F7F")
+    for r in range(prima, ultima + 1):
+        bando = ws.cell(r, 1).value
+        if bando in (None, ""):
+            continue
+        nuovo = bando != precedente
+        if nuovo:
+            indice, precedente = indice + 1, bando
+        colore = PatternFill("solid", fgColor=BLOCCHI[indice % 2])
+        for c in range(1, colonne + 1):
+            cella = ws.cell(r, c)
+            if not str(cella.fill.fgColor.rgb or "").endswith(riservati):
+                cella.fill = colore
+            if nuovo and r > prima:
+                b = cella.border
+                cella.border = Border(left=b.left, right=b.right, bottom=b.bottom, top=bordo)
 
 
 def _salva(wb, con_note: bool) -> bytes:
@@ -228,6 +266,7 @@ def excel_scorrimenti(conn, m: dict, con_note: bool = False) -> bytes:
 
     for titolo, lista in per_foglio.items():
         _scrivi_foglio(wb[titolo], lista)
+        _colora_blocchi(wb[titolo])
     return _salva(wb, con_note)
 
 
@@ -281,9 +320,12 @@ def excel_graduatorie(conn, m: dict, mobilita_numeri: set[str], con_note: bool =
         nota = _mancanze_fonti(r)
         foglio = "Graduatorie mobilità" if mobilita(r) else "Graduatorie pubblicate"
         if candidati:
-            candidati.sort(key=lambda v: (v["codice_bando"], -(verifica_file.punteggio_numero(v["punteggio"]) or 0), verifica_file.punteggio_numero(v["posizione"]) or 9999))
             codici = {c["codice_bando"] for c in candidati}
             esclusi = [v for v in estratte if not v["protocollo_graduatoria"] and v["codice_bando"] in codici]  # non entrati in graduatoria
+            candidati = _per_bando(candidati)
+            # chi non è entrato in graduatoria va in fondo al blocco del suo bando
+            ordinati = [v for c in dict.fromkeys(x["codice_bando"] for x in candidati)
+                        for v in [*(x for x in candidati if x["codice_bando"] == c), *sorted((x for x in esclusi if x["codice_bando"] == c), key=_ordine_graduatoria)]]
             seg = [p for pr in prot for p in (seg_persone or {}).get((r.get("numero_bando"), pr), [])]
             if seg_persone is not None:
                 esito = verifica_file.confronta_persone([{"nominativo": c["nominativo"], "posizione": c["posizione"], "punteggio": c["punteggio"]} for c in candidati],
@@ -291,7 +333,7 @@ def excel_graduatorie(conn, m: dict, mobilita_numeri: set[str], con_note: bool =
                 nota += esito["gravi"]
                 if not seg:
                     nota.append("nel file della segreteria non ci sono i nominativi di questa graduatoria")
-            for n, v in enumerate([*candidati, *esclusi]):
+            for n, v in enumerate(ordinati):
                 fogli[foglio].append(([v["colonne"].get(h) for h in punteggi.INTESTAZIONI_EXCEL], False, (nota or None) if n == 0 else (["vedi la prima riga della graduatoria"] if nota else None)))
             continue
         da_verifica = punteggi.righe_excel_scheda(s) if s is not None else []
@@ -308,7 +350,7 @@ def excel_graduatorie(conn, m: dict, mobilita_numeri: set[str], con_note: bool =
         if k in usati or g["protocollo"] in fuori or (g["data"] and not dal <= g["data"] <= al):
             continue
         foglio = "Graduatorie mobilità" if g["numero_bando"] in mobilita_numeri else "Graduatorie pubblicate"
-        for n, v in enumerate(sorted(g["candidati"], key=lambda v: -(verifica_file.punteggio_numero(v["punteggio"]) or 0))):
+        for n, v in enumerate(_per_bando(g["candidati"])):
             fogli[foglio].append(([v["colonne"].get(h) for h in punteggi.INTESTAZIONI_EXCEL], False,
                                   ["graduatoria dell'estrazione di Selezioni Online che non è nel monitoraggio del mese: verificare"]))
 
@@ -323,4 +365,6 @@ def excel_graduatorie(conn, m: dict, mobilita_numeri: set[str], con_note: bool =
                 for c in range(1, len(intestazioni) + 1):
                     ws.cell(i, c).fill = arancione
                 ws.cell(i, 1).comment = _commento(nota)
+        if nome.startswith("Graduatorie"):
+            _colora_blocchi(ws)
     return _salva(wb, con_note)

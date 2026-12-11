@@ -69,7 +69,8 @@ def test_graduatorie_compilato(db):
     intest = [c.value for c in ws[2]]
     righe = [r for r in ws.iter_rows(min_row=3) if r[0].value]
     cognomi = [r[intest.index("Cognome")].value for r in righe]
-    assert cognomi == ["Nome", "Verdi", "Nome"]  # i candidati dell'estrazione SOL, per punteggio
+    assert cognomi == ["Nome", "Nome", "Verdi"]  # i candidati dell'estrazione SOL, in ordine di graduatoria (1°, 2°, 3°)
+    assert [r[intest.index("Graduatoria")].value for r in righe] == ["1", "2", "3"]
     # nel file della segreteria c'è solo il vincitore: la graduatoria è in arancione e il commento dice chi manca
     assert righe[0][0].fill.fgColor.rgb.endswith(excel_compilati.ARANCIONE) and "Verdi Inventato" in righe[0][0].comment.text
     assert [c.value for c in wb["Bandi pubblicati"][3]][:1] == [None]  # il bando è di maggio: non è un bando del mese
@@ -89,3 +90,20 @@ def test_file_da_consegnare_senza_note(db):
         wb = openpyxl.load_workbook(io.BytesIO(contenuto))
         assert not any(c.comment for ws in wb.worksheets for r in ws.iter_rows() for c in r)
         assert any(c.fill.fgColor.rgb.endswith(excel_compilati.ARANCIONE) for ws in wb.worksheets for r in ws.iter_rows(min_row=3) for c in r[:1])
+
+
+def test_blocchi_colorati_per_bando():
+    """Righe dello stesso bando con lo stesso colore, il bando dopo con l'altro; l'arancione resta."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["titolo"])
+    ws.append(["BANDO", "X"])
+    for bando in ("A", "A", "B", "C", "C"):
+        ws.append([bando, 1])
+    ws.cell(6, 1).fill = openpyxl.styles.PatternFill("solid", fgColor=excel_compilati.ARANCIONE)
+    excel_compilati._colora_blocchi(ws)
+    colori = [ws.cell(r, 2).fill.fgColor.rgb[-6:] for r in range(3, 8)]
+    a, b = excel_compilati.BLOCCHI
+    assert colori == [a, a, b, a, a]
+    assert ws.cell(6, 1).fill.fgColor.rgb.endswith(excel_compilati.ARANCIONE)
+    assert ws.cell(5, 1).border.top.style == "medium" and ws.cell(4, 1).border.top.style is None
