@@ -59,7 +59,12 @@ def test_scorrimenti_compilato(db):
     subentro, senza_nomi = (next(r for r in ws.iter_rows(min_row=3) if r[6].value and p in r[6].value) for p in ("488100", "488300"))
     assert subentro[0].fill.fgColor.rgb != "00" + excel_compilati.ARANCIONE and subentro[0].comment is None  # nomi uguali: niente da segnalare
     assert senza_nomi[0].fill.fgColor.rgb.endswith(excel_compilati.ARANCIONE) and "nominativi non disponibili" in senza_nomi[0].comment.text
-    assert ws.cell(next(i for i in range(3, ws.max_row + 1) if "TOTALE" in str(ws.cell(i, 1).value)), 2).value == 2
+    # dopo ogni blocco dello stesso bando il suo totale, niente totale complessivo
+    totali = [(ws.cell(i, 1).value, ws.cell(i, 2).value) for i in range(3, ws.max_row + 1) if "TOTALE" in str(ws.cell(i, 1).value)]
+    assert totali == [("TOTALE 367.601 FA ISTC", 2)]
+    assert wb.sheetnames[0] == "Riepilogo"
+    riep = {r[0]: r[1:] for r in wb["Riepilogo"].iter_rows(min_row=3, values_only=True) if r[0]}
+    assert riep["FUNZ 5"] == (1, 1, 0, 2, 2) and riep["Totale"] == (1, 1, 0, 2, 2)
 
 
 def test_graduatorie_compilato(db):
@@ -74,6 +79,11 @@ def test_graduatorie_compilato(db):
     # nel file della segreteria c'è solo il vincitore: la graduatoria è in arancione e il commento dice chi manca
     assert righe[0][0].fill.fgColor.rgb.endswith(excel_compilati.ARANCIONE) and "Verdi Inventato" in righe[0][0].comment.text
     assert [c.value for c in wb["Bandi pubblicati"][3]][:1] == [None]  # il bando è di maggio: non è un bando del mese
+    assert wb.sheetnames[0] == "Riepilogo" and wb.active.title == "Riepilogo"
+    riep = {r[0]: r[1:3] for r in wb["Riepilogo"].iter_rows(min_row=3, values_only=True) if r[0]}
+    assert riep["Graduatorie pubblicate"] == (1, 3) and riep["Bandi pubblicati"][0] == 0
+    # una graduatoria = un blocco dello stesso colore
+    assert len({ws.cell(r, 2).fill.fgColor.rgb for r in range(3, 6)}) == 1
 
 
 def test_scaricabili_dalla_pagina(ambiente, db):  # noqa: F811
@@ -92,18 +102,27 @@ def test_file_da_consegnare_senza_note(db):
         assert any(c.fill.fgColor.rgb.endswith(excel_compilati.ARANCIONE) for ws in wb.worksheets for r in ws.iter_rows(min_row=3) for c in r[:1])
 
 
-def test_blocchi_colorati_per_bando():
-    """Righe dello stesso bando con lo stesso colore, il bando dopo con l'altro; l'arancione resta."""
+def test_bando_pubblicato_con_protocollo_dal_monitoraggio(db):
+    """La scheda SOL non ha il protocollo del bando: lo prende dal monitoraggio (file della segreteria, URP)."""
+    s = scheda("sol", "b1", "367.700 RIC", "367.700", data="2026-11-10")
+    s["dati_extra"] = json.dumps({"profilo": "Ricercatore III livello", "sede": "Roma", "struttura_destinataria": "IIT", "numero_posti": 2})
+    salva(db, "sol", [s])
+    collegamento.collega(db)
+    _carica_segreteria(db, [_riga_bando("367.700", "0480001", "10/11/2026")], [], [])
+    m = mensile.leggi(db, mensile.crea(db, "2026-12", None, "capo.ufficio")["mese"])
+    ws = openpyxl.load_workbook(io.BytesIO(excel_compilati.excel_graduatorie(db, m, set())))["Bandi pubblicati"]
+    assert [c.value for c in ws[3]][:7] == ["367.700 RIC", "Roma", "IIT", 2, "Ricercatore III livello", "480001", "10/11/2026"]
+
+
+def test_blocchi_colorati():
+    """Righe dello stesso blocco con lo stesso colore, il blocco dopo con l'altro; arancione solo dove serve."""
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.append(["titolo"])
-    ws.append(["BANDO", "X"])
-    for bando in ("A", "A", "B", "C", "C"):
-        ws.append([bando, 1])
-    ws.cell(6, 1).fill = openpyxl.styles.PatternFill("solid", fgColor=excel_compilati.ARANCIONE)
-    excel_compilati._colora_blocchi(ws)
+    for _ in range(7):
+        ws.append(["x", 1])
+    excel_compilati._colora(ws, [0, 0, 1, None, 2], 2, {5: [1]})
     colori = [ws.cell(r, 2).fill.fgColor.rgb[-6:] for r in range(3, 8)]
     a, b = excel_compilati.BLOCCHI
-    assert colori == [a, a, b, a, a]
-    assert ws.cell(6, 1).fill.fgColor.rgb.endswith(excel_compilati.ARANCIONE)
+    assert colori[:3] == [a, a, b] and colori[4] == a
+    assert ws.cell(5, 1).fill.fgColor.rgb.endswith(excel_compilati.ARANCIONE) and ws.cell(5, 2).fill.fgColor.rgb[-6:] == b
     assert ws.cell(5, 1).border.top.style == "medium" and ws.cell(4, 1).border.top.style is None
