@@ -33,6 +33,13 @@ def test_estrazione_riepilogo_richiesta_e_revisione(ambiente, db, monkeypatch): 
                       json={"chiave": "367.479 CTER", "modo": "prova", "oggetto": anteprima["oggetto"], "corpo": anteprima["corpo"]}).get_json() == {"ok": True, "prova": True}
     assert admin.post(f"/api/monitoraggi/{mese}/verifica-file/graduatorie/richiesta",
                       json={"chiave": "367.479 CTER", "modo": "boh", "oggetto": "x", "corpo": "y"}).status_code == 400
+    # si può togliere un destinatario, non aggiungerne: tolti tutti, l'invio è bloccato (richiesta del 2026-12-11)
+    r = admin.post(f"/api/monitoraggi/{mese}/verifica-file/graduatorie/richiesta",
+                   json={"chiave": "367.479 CTER", "modo": "prova", "destinatari": [], "oggetto": "x", "corpo": "y"})
+    assert r.status_code == 400 and "almeno un RdP" in r.get_json()["error"]
+    r = admin.post(f"/api/monitoraggi/{mese}/verifica-file/graduatorie/richiesta",
+                   json={"chiave": "367.479 CTER", "modo": "prova", "destinatari": ["esterno@altro.it"], "oggetto": "x", "corpo": "y"})
+    assert r.status_code == 400  # un indirizzo che non è tra gli RdP non si aggiunge
     assert inviati[-1]["To"] == "prova@esempio.it"
     r = admin.get(f"/api/monitoraggi/{mese}/riepilogo").get_json()
     assert next(v for v in r["da_verificare"] if v["codice"] == "367.479 CTER")["richiesta"]["esito"] == "prova"

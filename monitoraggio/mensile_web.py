@@ -927,7 +927,8 @@ def crea_blueprint_mensile(protezione=lambda f: f, solo_admin=lambda f: f, utent
             corpo = request.get_json(silent=True) or {}
             try:
                 return jsonify(revisione.invia_richiesta(conn, m, file, str(corpo.get("chiave") or ""), str(corpo.get("oggetto") or "").strip(),
-                                                         str(corpo.get("corpo") or ""), utente_corrente(), corpo.get("modo") or None))
+                                                         str(corpo.get("corpo") or ""), utente_corrente(), corpo.get("modo") or None,
+                                                         corpo["destinatari"] if isinstance(corpo.get("destinatari"), list) else None))
             except (ValueError, posta.PostaErrore) as e:
                 return jsonify({"error": str(e)}), 400
         finally:

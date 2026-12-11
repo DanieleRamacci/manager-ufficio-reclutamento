@@ -220,14 +220,20 @@ def richiesta(conn, m: dict, file: str, chiave: str) -> dict | None:
 MODI = (None, "prova", "ufficiale")  # come nel pannello del messaggio: prova o casella dell'ufficio; None = regola generale
 
 
-def invia_richiesta(conn, m: dict, file: str, chiave: str, oggetto: str, corpo: str, utente: str | None, modo: str | None = None) -> dict:
+def invia_richiesta(conn, m: dict, file: str, chiave: str, oggetto: str, corpo: str, utente: str | None, modo: str | None = None,
+                    destinatari: list | None = None) -> dict:
+    """`destinatari`: quelli rimasti dopo aver tolto chi non va (persone esterne all'ufficio...). Si può solo togliere,
+    mai aggiungere: vale l'elenco degli RdP del bando (richiesta dell'utente del 2026-12-11)."""
     if modo not in MODI:
         raise ValueError("Modo di invio non valido")
     anteprima = richiesta(conn, m, file, chiave)
     if anteprima is None:
         raise ValueError("Bando non trovato in questo monitoraggio")
+    if destinatari is not None:
+        scelti = {str(x).strip().lower() for x in destinatari}
+        anteprima["destinatari"] = [d for d in anteprima["destinatari"] if d in scelti]
     if not anteprima["destinatari"]:
-        raise ValueError("Nessuna email RdP per questo bando")
+        raise ValueError("Nessun destinatario: lascia almeno un RdP" if destinatari is not None else "Nessuna email RdP per questo bando")
     if comunicazioni.contiene_dati_candidati(oggetto, corpo):
         raise ValueError("Il testo sembra contenere un codice fiscale: invio bloccato")
     prova = posta.invia(anteprima["destinatari"], oggetto, corpo, modo=modo)

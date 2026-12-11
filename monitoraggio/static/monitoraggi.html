@@ -725,7 +725,7 @@
       let d;
       try { d = await chiama(`${url}?chiave=${encodeURIComponent(v.chiave)}`); } catch (err) { return toast(err.message); }
       const o = apriFinestra(`<header><b>Chiedi verifica · bando ${esc(v.chiave)}</b></header><div class="corpo">
-        <div class="small"><b>A:</b> ${esc(d.destinatari.join(", ")) || `<span class="etichetta">nessuna email RdP</span>`}</div>
+        <div class="small"><b>A:</b> <span id="rv-dest"></span></div>
         ${d.link ? "" : `<div class="avviso small">Il link del file su OneDrive non è impostato: aggiungilo in «File ed email».</div>`}
         <label class="campo-largo">Oggetto <input id="rv-oggetto" value="${esc(d.oggetto)}"></label>
         <textarea id="rv-corpo" style="margin-top:8px;min-height:260px" aria-label="Testo">${esc(d.corpo)}</textarea>
@@ -736,9 +736,21 @@
           ${d.posta.ufficiali_attive ? `<button class="primario" type="button" id="rv-si"${d.destinatari.length && d.posta.configurata ? "" : " disabled"}>Invia ai destinatari veri</button>`
             : `<a class="small" href="/monitoraggio/impostazioni#email">Email ufficiali disattivate · impostazioni</a>`}</footer>`);
       o.querySelector("#rv-no").onclick = chiudiFinestra;
+      // si può togliere un destinatario (es. chi non è dell'ufficio), mai aggiungerne: richiesta del 2026-12-11
+      let scelti = [...d.destinatari];
+      const disegnaDest = () => {
+        o.querySelector("#rv-dest").innerHTML = scelti.map((e, i) => `<span class="pillola p-blu" style="margin:0 4px 4px 0;display:inline-flex;gap:4px;align-items:center">${esc(e)}<button type="button" class="togli" data-rv-togli="${i}" aria-label="Togli ${esc(e)}" title="Togli dai destinatari" style="border:0;background:none;cursor:pointer;padding:0 2px">×</button></span>`).join("")
+          + (scelti.length < d.destinatari.length ? `<button type="button" class="piccolo" id="rv-ripristina">Ripristina tutti</button>` : "")
+          || `<span class="etichetta">nessuna email RdP</span>`;
+        o.querySelectorAll("[data-rv-togli]").forEach(b => b.onclick = () => { scelti.splice(Number(b.dataset.rvTogli), 1); disegnaDest(); });
+        if (o.querySelector("#rv-ripristina")) o.querySelector("#rv-ripristina").onclick = () => { scelti = [...d.destinatari]; disegnaDest(); };
+        o.querySelectorAll("#rv-prova, #rv-si").forEach(b => { b.disabled = !scelti.length || !d.posta.configurata; });
+      };
+      disegnaDest();
       const invia = async (modo) => {
-        if (modo === "ufficiale" && !confirm(`INVIO REALE a:\n${d.destinatari.join(", ")}\n\nProcedere?`)) return;
-        try { const x = await chiama(url, corpoJson("POST", { chiave: v.chiave, modo, oggetto: o.querySelector("#rv-oggetto").value, corpo: o.querySelector("#rv-corpo").value }));
+        if (!scelti.length) return toast("Lascia almeno un destinatario");
+        if (modo === "ufficiale" && !confirm(`INVIO REALE a:\n${scelti.join(", ")}\n\nProcedere?`)) return;
+        try { const x = await chiama(url, corpoJson("POST", { chiave: v.chiave, modo, destinatari: scelti, oggetto: o.querySelector("#rv-oggetto").value, corpo: o.querySelector("#rv-corpo").value }));
           if (!x.prova) chiudiFinestra();
           toast(x.prova ? `Prova inviata a ${d.posta.indirizzo_prova}` : "Richiesta inviata ai destinatari"); if (!x.prova) schedaRiepilogo(); }
         catch (err) { toast(err.message); }
