@@ -1902,3 +1902,23 @@ def test_stato_complessivo_comunica_anche_senza_monitoraggio(ambiente, db):
     assert riga()["comunicazione"]["mese"] == "2026-05"  # da ora la riga segue il monitoraggio
     lettore = admin.application.test_client()
     assert lettore.post("/api/monitoraggi/per-mese-dati", json={"mese_dati": "2026-04"}).status_code in (302, 401, 403)
+
+
+def test_escludi_atto_dal_monitoraggio(ambiente, db):
+    """Richiesta del 2026-12-11: un atto tolto a mano (cambio di data o altro) resta visibile ma non conta; si reinserisce."""
+    admin, mese, _ = _mese_con_rdp(ambiente, db)
+    atti_mese = admin.get(f"/api/monitoraggi/{mese}/atti").get_json()
+    r = next(x for x in atti_mese["righe"] if x["con_difformita"])
+    prima = atti_mese["conteggi"]
+    chiave = {k: r.get(k) for k in ("numero_bando", "codice", "atto", "protocollo", "data")}
+    assert admin.post(f"/api/monitoraggi/{mese}/esclusioni", json={**chiave, "motivo": "boh"}).status_code == 400
+    assert admin.post(f"/api/monitoraggi/{mese}/esclusioni", json={**chiave, "motivo": "altro"}).status_code == 400  # serve la nota
+    assert admin.post(f"/api/monitoraggi/{mese}/esclusioni", json={**chiave, "motivo": "cambio_data", "nota": "ritirato, ora a dicembre"}).status_code == 200
+    dopo = admin.get(f"/api/monitoraggi/{mese}/atti").get_json()
+    escluso = next(x for x in dopo["righe"] if x.get("escluso"))
+    assert escluso["escluso"]["motivo"] == "cambio_data" and escluso["escluso"]["utente"]
+    assert not escluso["con_difformita"] and escluso["comunicazione"]["stato"] == "escluso"
+    assert dopo["conteggi"]["atti"] == prima["atti"] - 1 and dopo["conteggi"]["difformita"] == prima["difformita"] - 1
+    assert admin.get(f"/api/monitoraggi/{mese}/comunicazioni/{r['chiave']}/messaggio").status_code in (404, 200)
+    assert admin.delete(f"/api/monitoraggi/{mese}/esclusioni/{escluso['escluso']['id']}").status_code == 200
+    assert admin.get(f"/api/monitoraggi/{mese}/atti").get_json()["conteggi"] == prima

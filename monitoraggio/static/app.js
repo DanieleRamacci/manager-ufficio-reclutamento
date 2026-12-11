@@ -268,10 +268,10 @@ window.App = (() => {
     const storicoHtml = storico.length ? `<details style="margin-top:5px"><summary class="small">Storico: ${invii} ${invii === 1 ? "invio" : "invii"}${prove ? ` · ${prove} prove` : ""}</summary>${righeStorico}</details>` : "";
     const P = { in_attesa: ["p-na", "in attesa delle fonti"], in_regola: ["p-na", "in regola"], da_inviare: ["p-ko", "da inviare"],
       da_confermare: ["p-warn", "copiata · da confermare"], inviata: ["p-ok", `inviata ${dataIt(c.quando).slice(0, 5)}`],
-      inviata_a_mano: ["p-ok", `inviata ${dataIt(c.quando).slice(0, 5)}`] }[c.stato] || ["p-blu", String(c.stato || "").replace(/_/g, " ")];
+      inviata_a_mano: ["p-ok", `inviata ${dataIt(c.quando).slice(0, 5)}`], escluso: ["p-na", "escluso dal monitoraggio"] }[c.stato] || ["p-blu", String(c.stato || "").replace(/_/g, " ")];
     return { pillola: `<span class="pillola ${P[0]}">${esc(P[1])}</span>`, storico: storicoHtml,
       id: c.id ? `<div class="mono muted2" style="font-size:10.5px;margin-top:3px">${esc(c.id)}</div>` : "",
-      azionabile: !["in_attesa", "in_regola"].includes(c.stato), inviata: ["inviata", "inviata_a_mano"].includes(c.stato) };
+      azionabile: !["in_attesa", "in_regola", "escluso"].includes(c.stato), inviata: ["inviata", "inviata_a_mano"].includes(c.stato) };
   }
 
   // Spec 012: esporta in Excel le righe visibili. colonne: [[chiave, titolo, (riga) => valore], ...]; la scelta delle colonne

@@ -6,7 +6,7 @@ import sqlite3
 from . import config
 from .normalizza import AGGIUNTA_TIPOLOGIE, ANCORA_SCORRIMENTI, codice_sede, nota_sottotipo
 
-SCHEMA_VERSION = 38
+SCHEMA_VERSION = 39
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -379,6 +379,22 @@ CREATE TABLE IF NOT EXISTS richiesta_deserto (
     esito TEXT NOT NULL CHECK (esito IN ('inviata', 'prova')),
     utente TEXT,
     quando TEXT NOT NULL
+);
+
+-- atti tolti a mano da un monitoraggio (richiesta dell'utente del 2026-12-11): cambio di data o altro motivo
+CREATE TABLE IF NOT EXISTS atto_escluso (
+    id INTEGER PRIMARY KEY,
+    mese TEXT NOT NULL,
+    numero_bando TEXT NOT NULL DEFAULT '',
+    codice TEXT NOT NULL DEFAULT '',
+    atto TEXT NOT NULL,
+    protocollo TEXT NOT NULL DEFAULT '',
+    data TEXT NOT NULL DEFAULT '',
+    motivo TEXT NOT NULL CHECK (motivo IN ('cambio_data', 'altro')),
+    nota TEXT NOT NULL DEFAULT '',
+    utente TEXT,
+    quando TEXT NOT NULL,
+    UNIQUE (mese, numero_bando, codice, atto, protocollo, data)
 );
 
 -- errori di lettura del software segnalati a mano (richiesta dell'utente del 2026-12-09, spec 013 US9)

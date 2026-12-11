@@ -112,7 +112,7 @@
     }
     function disegna() {
       const m = stato.m, c = stato.atti.conteggi, chiuso = m.stato === "chiuso";
-      const R = stato.atti.righe;
+      const R = stato.atti.righe.filter(r => !r.escluso), nEsclusi = stato.atti.righe.length - R.length;
       const conta = (f) => R.filter(f).length, contaD = (f) => R.filter(r => f(r) && r.con_difformita).length;
       const SCHEDE = [["tutti", "Tutti", R.length, c.difformita], ["difformita", "Tutte le difformità", c.difformita, c.difformita],
         ["bando", "Bandi pubblicati", conta(r => r.atto === "bando"), 0],
@@ -123,7 +123,7 @@
         ["deserto", "Concorsi deserti", conta(r => r.atto === "deserto"), contaD(r => r.atto === "deserto")],
         ...(conta(r => r.atto === "revocato") ? [["revocato", "Bandi revocati", conta(r => r.atto === "revocato"), contaD(r => r.atto === "revocato")]] : []),
         ...(conta(r => !App.ATTI_CON_SCHEDA.includes(r.atto)) ? [["altro", "Altri atti", conta(r => !App.ATTI_CON_SCHEDA.includes(r.atto)), contaD(r => !App.ATTI_CON_SCHEDA.includes(r.atto))]] : []),
-        ["correzioni", "Correzioni", null, 0], ["comunicazioni", "Comunicazioni", null, 0],
+        ...(nEsclusi ? [["esclusi", "Esclusi", nEsclusi, 0]] : []), ["correzioni", "Correzioni", null, 0], ["comunicazioni", "Comunicazioni", null, 0],
         ...(m.segnalazioni.totali || m.posta.portale_referenti ? [["segnalazioni", "Segnalazioni", m.segnalazioni.totali, m.segnalazioni.aperte]] : []),
         ["errori", "Errori di lettura", null, 0], ["riepilogo", "Riepilogo e revisione", null, 0], ["preparazione", "File ed email", null, 0], ["versioni", chiuso ? "Dati salvati" : "Versioni", m.fotografia.versioni.length, 0]];
       $("contenuto").innerHTML = `
@@ -165,7 +165,7 @@
     function disegnaScheda() {
       const s = stato.scheda;
       $("filtri-atti").innerHTML = "";
-      if (["tutti", "difformita", "bando", "graduatoria", "scorrimento", "subentro", "rettifica", "deserto", "revocato", "altro"].includes(s)) return schedaAtti();
+      if (["tutti", "difformita", "bando", "graduatoria", "scorrimento", "subentro", "rettifica", "deserto", "revocato", "altro", "esclusi"].includes(s)) return schedaAtti();
       if (s === "correzioni") return schedaCorrezioni();
       if (s === "comunicazioni") return schedaComunicazioni();
       if (s === "segnalazioni") return schedaSegnalazioni();
@@ -229,6 +229,8 @@
     function righeScheda() {
       const f = stato.filtri, s = stato.scheda;
       return stato.atti.righe.filter(r => {
+        if ((s === "esclusi") !== Boolean(r.escluso)) return false;  // gli esclusi solo nella loro scheda
+        if (s === "esclusi") return true;
         if (s === "difformita" && !r.con_difformita && !r.registro) return false;
         if (s === "altro" ? App.ATTI_CON_SCHEDA.includes(r.atto) : s === "subentro" ? r.sottotipo !== "subentro" : (!["tutti", "difformita"].includes(s) && r.atto !== s)) return false;
         if (f.tipologia && r.gruppo_tipologia && r.gruppo_tipologia !== f.tipologia) return false;
@@ -244,7 +246,9 @@
     function cellaErrore(r) {
       const d = r.dati_corretti, i = stato.atti.righe.indexOf(r);
       const segno = d ? `<div style="margin-top:4px"><span class="pillola p-ok" title="${esc((d.cosa || []).map(c => stato.coseErrore?.[c] || c).join(" · "))}${d.nota ? " — " + esc(d.nota) : ""}">dati corretti: errore di lettura</span> <span class="muted small">${esc(d.utente || "")} il ${ora(d.quando)}</span></div>` : "";
-      return `${segno}${stato.m.stato === "chiuso" ? "" : `<div class="solo-admin" style="margin-top:5px"><button type="button" class="piccolo" data-errore-lettura="${i}" title="I dati sulle fonti sono giusti ma il software non li ha letti bene: segnalo cosa">Errore di lettura…</button></div>`}`;
+      const e = r.escluso, chiuso = stato.m.stato === "chiuso";
+      const escluso = e ? `<div style="margin-top:4px"><span class="pillola p-na" title="${esc(e.nota || "")}">${esc(e.testo_motivo)}</span> <span class="muted small">scartato volontariamente da ${esc(e.utente || "—")} il ${ora(e.quando)}</span>${e.nota ? `<div class="small">${esc(e.nota)}</div>` : ""}${chiuso ? "" : ` <button type="button" class="piccolo solo-admin" data-reinserisci="${e.id}">Reinserisci</button>`}</div>` : "";
+      return `${escluso}${segno}${chiuso || e ? "" : `<div class="solo-admin riga" style="margin-top:5px"><button type="button" class="piccolo" data-errore-lettura="${i}" title="I dati sulle fonti sono giusti ma il software non li ha letti bene: segnalo cosa">Errore di lettura…</button><button type="button" class="piccolo" data-escludi="${i}" title="Togli quest'atto da questo monitoraggio (es. documento ritirato e registrato con un altro mese)">Escludi dal monitoraggio…</button></div>`}`;
     }
     async function finestraErrore(r) {
       const meta = await chiama("/api/errori-lettura?stato=aperto");
@@ -272,6 +276,23 @@
           await chiama("/api/errori-lettura", corpoJson("POST", { ...dati, cosa: valori("cosa"), fonti: valori("fonti"), atto_corretto: o.querySelector("#el-atto").value,
             url: o.querySelector("#el-url").value, nota: o.querySelector("#el-nota").value }));
           chiudiFinestra(); toast("Errore di lettura segnalato"); await dettaglio();
+        } catch (err) { toast(err.message); }
+      };
+    }
+    // Atti tolti a mano dal monitoraggio (richiesta del 2026-12-11)
+    function finestraEscludi(r) {
+      const o = apriFinestra(`<header><b>Escludi dal monitoraggio · ${esc(r.codice || r.numero_bando)} · ${esc(ATTI[r.atto] || r.atto)}${r.protocollo ? ` · prot. ${esc(r.protocollo)}` : ""}</b></header><div class="corpo">
+        <p class="small muted" style="margin-top:0">L'atto resta visibile nella scheda «Esclusi», segnato come scartato da te, ma non conta più in questo monitoraggio: niente difformità, email, verifica dei file e totali. Si può reinserire.</p>
+        <label class="spunta" style="display:flex;gap:6px;margin:4px 0"><input type="radio" name="es-motivo" value="cambio_data" checked> Non considerare: <b>cambio di data</b> (es. documento ritirato e registrato con un altro mese)</label>
+        <label class="spunta" style="display:flex;gap:6px;margin:4px 0"><input type="radio" name="es-motivo" value="altro"> Non considerare: <b>altro motivo</b></label>
+        <label style="display:block;margin-top:6px">Nota <span class="muted small">(obbligatoria per «altro motivo»)</span><textarea id="es-nota" rows="3" style="width:100%" maxlength="500"></textarea></label>
+        </div><footer><button type="button" id="es-no">Annulla</button><button class="primario" type="button" id="es-si">Escludi</button></footer>`);
+      o.querySelector("#es-no").onclick = chiudiFinestra;
+      o.querySelector("#es-si").onclick = async () => {
+        try {
+          await chiama(`/api/monitoraggi/${stato.m.mese}/esclusioni`, corpoJson("POST", { numero_bando: r.numero_bando, codice: r.codice, atto: r.atto, protocollo: r.protocollo,
+            data: r.data, motivo: o.querySelector("input[name=es-motivo]:checked").value, nota: o.querySelector("#es-nota").value }));
+          chiudiFinestra(); toast("Atto escluso dal monitoraggio"); await dettaglio();
         } catch (err) { toast(err.message); }
       };
     }
@@ -344,7 +365,7 @@
         <select id="f-rdp" aria-label="RdP"><option value="">Tutti gli RdP</option>${opzioniRdp(stato.atti.righe.flatMap(r => r.rdp || []), f.rdp)}</select>
         <input type="search" id="f-q" placeholder="Codice, titolo, protocollo, RdP o testo" size="34" value="${esc(f.q)}" aria-label="Cerca"></div>`;
       $("corpo-scheda").innerHTML = `
-        ${stato.scheda === "tutti" ? `<p class="small" style="margin:0 0 8px">${esc(App.scomposizioneAtti(stato.atti.righe))}</p>` : ""}
+        ${stato.scheda === "tutti" ? `<p class="small" style="margin:0 0 8px">${esc(App.scomposizioneAtti(stato.atti.righe.filter(r => !r.escluso)))}</p>` : ""}
         ${stato.esitoAtti ? `<div style="margin-bottom:8px">${stato.esitoAtti}</div>` : ""}
         ${stato.scheda === "bando" ? "" : `<div class="small muted" id="stato-candidati" style="margin-bottom:8px"></div>`}
         ${daInviare.length && m.stato !== "chiuso" ? `<div class="banda solo-admin"><span><b>${daInviare.length}</b> bandi con difformità ancora da comunicare</span>
@@ -365,6 +386,11 @@
       collegaRdp(corpo); collegaCandidati(corpo, 12); mostraCandidati();
       corpo.querySelectorAll(".apri-messaggio").forEach(b => b.onclick = () => apriMessaggio(b.dataset.c));
       corpo.querySelectorAll("[data-verifica-atto]").forEach(b => b.onclick = () => verificaDaAtti(Number(b.dataset.verificaAtto)));
+      corpo.querySelectorAll("[data-escludi]").forEach(b => b.onclick = () => finestraEscludi(stato.atti.righe[Number(b.dataset.escludi)]));
+      corpo.querySelectorAll("[data-reinserisci]").forEach(b => b.onclick = async () => {
+        if (!confirm("Reinserire l'atto nel monitoraggio? Torna a contare: difformità, email e verifica dei file.")) return;
+        try { await chiama(`/api/monitoraggi/${m.mese}/esclusioni/${b.dataset.reinserisci}`, { method: "DELETE" }); toast("Atto reinserito"); await dettaglio(); } catch (err) { toast(err.message); }
+      });
       corpo.querySelectorAll("[data-errore-lettura]").forEach(b => b.onclick = () => finestraErrore(stato.atti.righe[Number(b.dataset.erroreLettura)]).catch(err => toast(err.message)));
       corpo.querySelectorAll(".spunta-inviata").forEach(c => c.onchange = async () => {
         try { await chiama(`/api/monitoraggi/${m.mese}/solleciti/${encodeURIComponent(c.dataset.c)}`, corpoJson("PUT", { inviata: c.checked })); await dettaglio(); }

@@ -1,7 +1,7 @@
 """Atti del monitoraggio, messaggi ai referenti e allineamento delle fonti (specifiche grafiche, sezioni 3.2-3.5)."""
 import re
 
-from . import atti, compat, difformita, excel_mese, mensile, posta, punteggi, scorrimenti_compilato
+from . import atti, compat, difformita, esclusioni, excel_mese, mensile, posta, punteggi, scorrimenti_compilato
 
 MESI_LUNGHI = excel_mese.MESI
 
@@ -23,8 +23,9 @@ def chiave(riga: dict) -> str:
     return riga.get("codice") or riga.get("numero_bando") or ""
 
 
-def righe_mese(conn, monitoraggio: dict, tipologie: list[str] | None = None) -> list[dict]:
-    """Atti del mese delle tipologie del monitoraggio, con i rilievi e lo stato della comunicazione."""
+def righe_mese(conn, monitoraggio: dict, tipologie: list[str] | None = None, con_esclusi: bool = False) -> list[dict]:
+    """Atti del mese delle tipologie del monitoraggio, con i rilievi e lo stato della comunicazione.
+    Gli atti esclusi a mano dal monitoraggio non ci sono; con `con_esclusi` ci sono, segnati, per mostrarli e reinserirli."""
     dal, al = mensile.periodo_dati(monitoraggio)
     scelte = tipologie or mensile.tipologie_di(monitoraggio)
     inviate = mensile.solleciti(conn, monitoraggio["mese"])
@@ -34,14 +35,16 @@ def righe_mese(conn, monitoraggio: dict, tipologie: list[str] | None = None) -> 
             {k: c.get(k) for k in ("id", "data", "oggetto", "stato", "canale", "utente")})
     in_attesa = bool(atti.fonti_in_attesa(conn))
     righe = []
-    for r in difformita.righe_correnti(conn, dal, al, tutti=True):
+    correnti = difformita.righe_correnti(conn, dal, al, tutti=True)
+    esclusioni.segna(correnti, esclusioni.del_mese(conn, monitoraggio["mese"]))
+    for r in correnti:
         gruppo = gruppo_tipologia(r.get("tipologia"))
-        if gruppo and gruppo not in scelte:
+        if (gruppo and gruppo not in scelte) or (r.get("escluso") and not con_esclusi):
             continue
         testi = difformita.rilievi(r) if r["atto"] in difformita.ATTI_SEGUITI and r.get("difforme") else []
         c = inviate.get(chiave(r)) or inviate.get(r.get("numero_bando") or "")
         storico = storico_comunicazioni.get(chiave(r)) or storico_comunicazioni.get(r.get("numero_bando") or "") or []
-        comunicazione = ({"stato": "in_attesa"} if in_attesa else {"stato": "in_regola"} if not testi else
+        comunicazione = ({"stato": "escluso"} if r.get("escluso") else {"stato": "in_attesa"} if in_attesa else {"stato": "in_regola"} if not testi else
                          {k: c.get(k) for k in ("stato", "quando", "id", "canale")} if c else {"stato": "da_inviare"})
         comunicazione["storico"] = storico
         righe.append({**r, "chiave": chiave(r), "n_gestione": mensile.numero_gestione(conn, chiave(r)) if chiave(r) else None,
@@ -84,6 +87,7 @@ def comunicazione_di(per_atto_: dict, riga: dict) -> dict | None:
 
 
 def conteggi(righe: list[dict]) -> dict:
+    righe = [r for r in righe if not r.get("escluso")]
     con_difformita = [r for r in righe if r["con_difformita"]]
     per_codice = {}
     for r in con_difformita:

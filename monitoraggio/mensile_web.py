@@ -6,7 +6,7 @@ from pathlib import Path
 
 from flask import Blueprint, jsonify, redirect, request, send_file, send_from_directory, session
 
-from . import atti, attivita, avvisi_scorrimenti, comunicazioni, protocollo_email, config, db, difformita, estrazione_sol, excel_mese, impostazioni, mensile, portale, posta, profili, punteggi, referenti, revisione, scorrimenti_compilato, sol_sessione, utenti
+from . import esclusioni, atti, attivita, avvisi_scorrimenti, comunicazioni, protocollo_email, config, db, difformita, estrazione_sol, excel_mese, impostazioni, mensile, portale, posta, profili, punteggi, referenti, revisione, scorrimenti_compilato, sol_sessione, utenti
 
 STATIC = Path(__file__).resolve().parent / "static"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -481,9 +481,46 @@ def crea_blueprint_mensile(protezione=lambda f: f, solo_admin=lambda f: f, utent
             m = _trova(conn, mese)
             if not m:
                 return jsonify({"error": "Monitoraggio non trovato"}), 404
-            righe = comunicazioni.righe_mese(conn, m)
+            righe = comunicazioni.righe_mese(conn, m, con_esclusi=True)  # gli esclusi si vedono, segnati, per reinserirli
             difformita.registro_per_righe(conn, m["mese"], righe)
             return jsonify({"righe": righe, "conteggi": comunicazioni.conteggi(righe), "fonti_in_attesa": atti.fonti_in_attesa(conn)})
+        finally:
+            conn.close()
+
+    @bp.post("/api/monitoraggi/<mese>/esclusioni")
+    @protezione
+    @solo_admin
+    def api_escludi_atto(mese: str):
+        """Toglie un atto da questo monitoraggio (cambio di data o altro motivo), segnato con chi e quando (richiesta del 2026-12-11)."""
+        conn = _conn()
+        try:
+            m = _trova(conn, mese)
+            if not m:
+                return jsonify({"error": "Monitoraggio non trovato"}), 404
+            mensile.verifica_aperto(conn, mese)
+            esclusioni.escludi(conn, mese, request.get_json(silent=True) or {}, utente_corrente())
+            difformita.sincronizza(conn, mese, "atto escluso dal monitoraggio", utente_corrente())
+            return jsonify({"ok": True})
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        except mensile.MeseChiuso as e:
+            return jsonify({"error": str(e)}), 409
+        finally:
+            conn.close()
+
+    @bp.delete("/api/monitoraggi/<mese>/esclusioni/<int:id_esclusione>")
+    @protezione
+    @solo_admin
+    def api_reinserisci_atto(mese: str, id_esclusione: int):
+        conn = _conn()
+        try:
+            mensile.verifica_aperto(conn, mese)
+            if not esclusioni.reinserisci(conn, mese, id_esclusione):
+                return jsonify({"error": "Esclusione non trovata"}), 404
+            difformita.sincronizza(conn, mese, "atto reinserito nel monitoraggio", utente_corrente())
+            return jsonify({"ok": True})
+        except mensile.MeseChiuso as e:
+            return jsonify({"error": str(e)}), 409
         finally:
             conn.close()
 

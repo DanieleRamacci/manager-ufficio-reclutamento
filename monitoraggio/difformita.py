@@ -9,7 +9,7 @@ import re
 import threading
 from datetime import datetime, timezone
 
-from . import atti, collegamento, compat, config, db, mensile, punteggi, raccolta, sedi
+from . import esclusioni, atti, collegamento, compat, config, db, mensile, punteggi, raccolta, sedi
 from .fonti.http import Client
 
 log = logging.getLogger(__name__)
@@ -176,6 +176,7 @@ def sincronizza(conn, mese: str, origine: str = "aggiornamento", utente: str | N
         return {}
     dal, al = mensile.periodo_dati(m)
     correnti = righe_correnti(conn, dal, al)
+    esclusioni.segna(correnti, esclusioni.del_mese(conn, mese))  # tolti a mano da questo monitoraggio: non sono più difformità
     affidabili = _fonti_affidabili(conn)
     ora = _adesso()
     variazioni = {"nuove": 0, "corrette": 0, "ricomparse": 0}
@@ -276,7 +277,7 @@ def _presente(riga: dict, fonte: str) -> bool:
 
 def _correzione_accertata(testo: str, riga: dict) -> bool:
     """Un rilievo sparito conta come corretto solo con una prova: una lettura fallita o un file non caricato lo fanno sparire senza esserlo."""
-    if riga.get("dati_corretti"):  # verificato a mano: i dati sono giusti, era un errore di lettura del software
+    if riga.get("dati_corretti") or riga.get("escluso"):  # verificato a mano, o atto tolto a mano dal monitoraggio  # verificato a mano: i dati sono giusti, era un errore di lettura del software
         return True
     if "non risulta tra i dati" in testo:
         # su URP senza protocollo: il rilievo resta, ma con il testo preciso («senza numero e data di protocollo»)
