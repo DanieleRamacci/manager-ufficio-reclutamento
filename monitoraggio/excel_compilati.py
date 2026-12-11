@@ -9,6 +9,7 @@ I nominativi stanno solo nel file: mai nei log.
 import io
 import json
 import re
+from datetime import date
 
 import openpyxl
 from openpyxl.comments import Comment
@@ -26,6 +27,11 @@ _LIVELLO = re.compile(r"\b(VIII|VII|VI|IV|V|III|II|I)\s*(?:°\s*)?livello|livell
 
 def _data_it(iso: str | None) -> str:
     return "/".join(reversed(iso[:10].split("-"))) if iso else ""
+
+
+def _data(iso: str | None):
+    """La data come data di Excel (si ordina e si filtra), non come testo."""
+    return date.fromisoformat(iso[:10]) if iso else None
 
 
 def _commento(testi: list[str]) -> Comment:
@@ -105,6 +111,8 @@ def _scrivi_foglio(ws, righe: list[tuple[list, list[str] | None, list[str] | Non
     for i, (valori, nota, commento) in enumerate(righe, 3):
         for c, v in enumerate(valori, 1):
             cella = ws.cell(i, c, v)
+            if isinstance(v, date):
+                cella.number_format = "DD/MM/YYYY"
             if nota:
                 cella.fill = arancione
         if nota or commento:  # il commento senza arancione: differenze che non mancano di niente (vale il nome di SOL)
@@ -163,6 +171,8 @@ def excel_scorrimenti(conn, m: dict) -> bytes:
             comuni.append("tipologia da completare nel file della segreteria: indicata quella ricavata dal titolo del documento")
         if not prot:
             comuni.append("manca il protocollo del provvedimento di reclutamento")
+        if not r.get("data"):
+            comuni.append("manca la data dello scorrimento")
         if not nomi:
             comuni.append("nominativi non disponibili da Selezioni Online (nessun candidato con esito S e questo protocollo: "
                           "caricare l'estrazione «Punteggi» o aggiornare SOL)"
@@ -187,7 +197,7 @@ def excel_scorrimenti(conn, m: dict) -> bytes:
                 vuote = [x for x, v in (("struttura richiedente", struttura), ("protocollo della richiesta", richiesta), ("provvedimento DG", dg)) if not v]
                 if vuote:
                     nota.append(f"da completare: {', '.join(vuote)} (non nel file compilato dai colleghi)")
-            valori = [r.get("codice") or r.get("numero_bando"), 1, struttura, richiesta, p["nominativo"], dg, rec, TIPOLOGIE_EXCEL.get(tipo, tipo)]
+            valori = [r.get("codice") or r.get("numero_bando"), 1, struttura, richiesta, p["nominativo"], dg, rec, TIPOLOGIE_EXCEL.get(tipo, tipo), _data(r.get("data"))]
             per_foglio.setdefault(ws.title, []).append((valori, nota or None, minori if n == 0 else None))
 
     # assunti da scorrimento su SOL nel periodo che nel monitoraggio non ci sono (e non sono stati esclusi)
@@ -201,7 +211,7 @@ def excel_scorrimenti(conn, m: dict) -> bytes:
         ws = _foglio(wb, verifica_file.gruppo_della_riga({"numero_bando": numero}, pb), None)
         for p in lista:
             per_foglio.setdefault(ws.title, []).append((
-                [p.get("codice_bando") or numero, 1, None, None, p["nominativo"], None, f"{prot} del {_data_it(p.get('data'))}", None],
+                [p.get("codice_bando") or numero, 1, None, None, p["nominativo"], None, f"{prot} del {_data_it(p.get('data'))}", None, _data(p.get("data"))],
                 ["su Selezioni Online risulta assunto da scorrimento con questo protocollo, ma l'atto non è nel monitoraggio del mese: verificare",
                  "tipologia da indicare"], None))
 

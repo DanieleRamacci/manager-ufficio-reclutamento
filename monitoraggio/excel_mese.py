@@ -49,22 +49,30 @@ def _salva(wb) -> bytes:
     return buffer.getvalue()
 
 
+NOTA_DATA_SCORRIMENTO = ("Data dello scorrimento: la data del provvedimento di reclutamento (assunzione idoneo), "
+                         "nel formato GG/MM/AAAA")
+COLONNE_AGGIUNTE = (("TIPOLOGIA", NOTA_TIPOLOGIA, 28), ("DATA SCORRIMENTO", NOTA_DATA_SCORRIMENTO, 18))  # richiesta del 2026-12-11
+
+
 def excel_scorrimenti() -> bytes:
-    """Il modello con la colonna TIPOLOGIA: testo libero con una nota, senza menu a tendina (Principio I)."""
+    """Il modello con le colonne TIPOLOGIA (testo libero con una nota, senza menu a tendina: Principio I) e DATA SCORRIMENTO."""
     wb = openpyxl.load_workbook(MODELLI / MODELLO_SCORRIMENTI)
     for ws in wb.worksheets:
         ultima = ws.max_column
-        nuova = ultima + 1
-        lettera = get_column_letter(nuova)
         ws.unmerge_cells(f"A1:{get_column_letter(ultima)}1")
-        for riga in range(1, ws.max_row + 1):
-            _copia_stile(ws.cell(riga, ultima), ws.cell(riga, nuova))
+        for nuova, (testo, spiegazione, larghezza) in enumerate(COLONNE_AGGIUNTE, ultima + 1):
+            lettera = get_column_letter(nuova)
+            for riga in range(1, ws.max_row + 1):
+                _copia_stile(ws.cell(riga, ultima), ws.cell(riga, nuova))
+                if testo.startswith("DATA") and riga > 2:
+                    ws.cell(riga, nuova).number_format = "DD/MM/YYYY"
+            intestazione = ws.cell(2, nuova, testo)
+            nota = Comment(spiegazione, "Monitoraggio")
+            nota.width, nota.height = 300, 120
+            intestazione.comment = nota
+            ws.column_dimensions[lettera].width = larghezza
+        lettera = get_column_letter(ultima + len(COLONNE_AGGIUNTE))
         ws.merge_cells(f"A1:{lettera}1")
-        intestazione = ws.cell(2, nuova, "TIPOLOGIA")
-        nota = Comment(NOTA_TIPOLOGIA, "Monitoraggio")
-        nota.width, nota.height = 300, 120
-        intestazione.comment = nota
-        ws.column_dimensions[lettera].width = 28
         if ws.auto_filter.ref:
             inizio, fine = ws.auto_filter.ref.split(":")
             ws.auto_filter.ref = f"{inizio}:{lettera}{fine.lstrip('ABCDEFGHIJKLMNOPQRSTUVWXYZ')}"

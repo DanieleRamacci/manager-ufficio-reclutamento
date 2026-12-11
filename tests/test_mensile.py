@@ -214,9 +214,10 @@ def test_scorrimenti_vuoto_con_tipologia_e_nota():
     assert wb.sheetnames == ["CTER 6", "CTER 7", "FUNZ 5", "OTP", "DT", "RIC", "PT"]
     for ws in wb.worksheets:
         assert ws["H2"].value == "TIPOLOGIA" and "subentro" in ws["H2"].comment.text and "6 mesi" in ws["H2"].comment.text
+        assert ws["I2"].value == "DATA SCORRIMENTO" and "provvedimento di reclutamento" in ws["I2"].comment.text
         assert ws["G2"].value == "PROVVEDIMENTO RECLUTAMENTO"
         assert not ws.data_validations.dataValidation  # niente menu a tendina
-        assert ws.auto_filter.ref == "A2:H22" and "A1:H1" in [str(m) for m in ws.merged_cells.ranges]
+        assert ws.auto_filter.ref == "A2:I22" and "A1:I1" in [str(m) for m in ws.merged_cells.ranges]
         assert ws["H2"].fill.fgColor.rgb == ws["G2"].fill.fgColor.rgb
         assert all(ws.cell(r, c).value is None for r in range(3, 23) for c in range(1, 9))
 

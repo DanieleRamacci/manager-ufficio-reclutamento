@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 import openpyxl
 
 from . import verifica_file
-from .normalizza import codice_sotto, norm_space, numero_bando, protocollo
+from .normalizza import codice_sotto, data_iso, norm_space, numero_bando, protocollo
 
 _SUBENTRO = re.compile(r"subentr|rinunci", re.I)
 _CESSAZIONE = re.compile(r"cessaz|6\s*mesi|sei\s*mesi", re.I)
@@ -88,6 +88,7 @@ def leggi_file(contenuto: bytes) -> dict:
                          "protocolli": sorted(set(dg) | set(rec)), "protocolli_dg": dg, "protocolli_rec": rec,
                          "tipologia": _testo(prendi("TIPOLOGIA")), "subentro": any(_SUBENTRO.search(t) for t in leggibili),
                          "nominativi": verifica_file.dividi_nominativi(prendi("NOMINATIV")),
+                         "data": data_iso(prendi("DATA SCORR")) if prendi("DATA SCORR") not in (None, "") else None,
                          "struttura": _testo(prendi("STRUTTURA")), "prot_richiesta": _testo(prendi("RICHIESTA")), "dg": _testo(prendi("PROVVEDIMENTO DG")),
                          "posizioni": int(posizioni) if isinstance(posizioni, (int, float)) or str(posizioni or "").strip().isdigit() else None})
     wb.close()
@@ -131,7 +132,7 @@ def _blocchi(voci: list[dict]) -> list[dict]:
 
     def nuovo(v, base):
         b = {"_base": base, "numero_bando": v.get("numero_bando"), "bando": v["bando"], "foglio": v["foglio"], "rec": set(), "dg": set(),
-             "indici": [], "righe": [], "tipologie": [], "nominativi": [], "posizioni": None, "subentro": False, "_righe": []}
+             "indici": [], "righe": [], "tipologie": [], "nominativi": [], "posizioni": None, "subentro": False, "_righe": [], "date": []}
         blocchi.append(b)
         return b
 
@@ -144,6 +145,8 @@ def _blocchi(voci: list[dict]) -> list[dict]:
         if v.get("tipologia"):
             b["tipologie"].append(v["tipologia"])
         b["nominativi"] += v.get("nominativi") or []
+        if v.get("data") and v["data"] not in b["date"]:
+            b["date"].append(v["data"])
         if v.get("posizioni") is not None:
             b["posizioni"] = (b["posizioni"] or 0) + v["posizioni"]
         b["subentro"] = b["subentro"] or bool(v.get("subentro"))
@@ -264,6 +267,10 @@ def confronta(righe: list[dict], voci: list[dict], fogli: list[str] | None = Non
                     gravi.append(f"«{scritto}» nel file scorrimenti è un subentro: nel file della segreteria è indicato «{in_segreteria}», da correggere lì")
                 else:
                     gravi.append(f"tipologia «{scritto}» ({tipo_file}) nel file scorrimenti, «{in_segreteria}» ({attesa}) nel file della segreteria")
+            date_file = sorted({d for i in trovati for d in blocchi[i]["date"]})
+            if date_file and r.get("data") and r["data"] not in date_file:  # colonna DATA SCORRIMENTO (richiesta del 2026-12-11)
+                it = lambda d: "/".join(reversed(d.split("-")))  # noqa: E731
+                minori.append(f"data dello scorrimento {', '.join(it(d) for d in date_file)} nel file scorrimenti, {it(r['data'])} nel monitoraggio")
             fogli_trovati = {verifica_file.gruppo_di_foglio(blocchi[i]["foglio"]) for i in trovati}
             if gruppo and gruppo != verifica_file.ALTRO and gruppo not in fogli_trovati:
                 minori.append(f"nel foglio {', '.join(blocchi[i]['foglio'] for i in trovati)} invece che nel foglio {gruppo}")

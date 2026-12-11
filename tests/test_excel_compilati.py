@@ -51,6 +51,11 @@ def test_scorrimenti_compilato(db):
     righe = [[c.value for c in r] for r in ws.iter_rows(min_row=3) if r[0].value and "TOTALE" not in str(r[0].value)]
     assert [(r[4], r[6], r[7]) for r in righe] == [("Nome Inventato", "488100 del 12/11/2026", "Subentro"), (None, "488300 del 25/11/2026", "Scorrimento")]
     assert not any("488200" in str(r[6]) for r in righe)
+    assert ws["I2"].value == "DATA SCORRIMENTO" and [r[8].date().isoformat() for r in righe] == ["2026-11-12", "2026-11-25"]
+    # il file generato si rilegge con la data, per la verifica
+    from monitoraggio import scorrimenti_compilato
+    voci = scorrimenti_compilato.leggi(excel_compilati.excel_scorrimenti(db, m))
+    assert {v["data"] for v in voci} == {"2026-11-12", "2026-11-25"}
     subentro, senza_nomi = (next(r for r in ws.iter_rows(min_row=3) if r[6].value and p in r[6].value) for p in ("488100", "488300"))
     assert subentro[0].fill.fgColor.rgb != "00" + excel_compilati.ARANCIONE and subentro[0].comment is None  # nomi uguali: niente da segnalare
     assert senza_nomi[0].fill.fgColor.rgb.endswith(excel_compilati.ARANCIONE) and "nominativi non disponibili" in senza_nomi[0].comment.text
