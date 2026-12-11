@@ -33,13 +33,20 @@ def test_estrazione_riepilogo_richiesta_e_revisione(ambiente, db, monkeypatch): 
                       json={"chiave": "367.479 CTER", "modo": "prova", "oggetto": anteprima["oggetto"], "corpo": anteprima["corpo"]}).get_json() == {"ok": True, "prova": True}
     assert admin.post(f"/api/monitoraggi/{mese}/verifica-file/graduatorie/richiesta",
                       json={"chiave": "367.479 CTER", "modo": "boh", "oggetto": "x", "corpo": "y"}).status_code == 400
-    # si può togliere un destinatario, non aggiungerne: tolti tutti, l'invio è bloccato (richiesta del 2026-12-11)
-    r = admin.post(f"/api/monitoraggi/{mese}/verifica-file/graduatorie/richiesta",
-                   json={"chiave": "367.479 CTER", "modo": "prova", "destinatari": [], "oggetto": "x", "corpo": "y"})
-    assert r.status_code == 400 and "almeno un RdP" in r.get_json()["error"]
-    r = admin.post(f"/api/monitoraggi/{mese}/verifica-file/graduatorie/richiesta",
-                   json={"chiave": "367.479 CTER", "modo": "prova", "destinatari": ["esterno@altro.it"], "oggetto": "x", "corpo": "y"})
-    assert r.status_code == 400  # un indirizzo che non è tra gli RdP non si aggiunge
+    # destinatari e copie come le comunicazioni del monitoraggio (richiesta del 2026-12-11): stesse scelte salvate per il bando
+    assert admin.put(f"/api/monitoraggi/{mese}/comunicazioni/367.479 CTER/indirizzi", json={"esclusi": [], "cc": ["collega@cnr.it"]}).status_code == 200
+    anteprima = admin.get(f"/api/monitoraggi/{mese}/verifica-file/graduatorie/richiesta?chiave=367.479 CTER").get_json()
+    assert anteprima["cc_aggiunti"] == ["collega@cnr.it"] and anteprima["referenti"][0]["email"] == "rdp@cnr.it"
+    chiamate = []
+    vera = posta.invia
+    monkeypatch.setattr(posta, "invia", lambda *a, **k: chiamate.append((a, k)) or vera(*a, **k))
+    admin.post(f"/api/monitoraggi/{mese}/verifica-file/graduatorie/richiesta", json={"chiave": "367.479 CTER", "modo": "prova", "oggetto": "x", "corpo": "y"})
+    assert chiamate[-1][0][0] == ["rdp@cnr.it"] and chiamate[-1][1]["cc"] == ["collega@cnr.it"]
+    monkeypatch.setattr(posta, "invia", vera)
+    assert admin.put(f"/api/monitoraggi/{mese}/comunicazioni/367.479 CTER/indirizzi", json={"esclusi": ["rdp@cnr.it"], "cc": []}).status_code == 200
+    r = admin.post(f"/api/monitoraggi/{mese}/verifica-file/graduatorie/richiesta", json={"chiave": "367.479 CTER", "modo": "prova", "oggetto": "x", "corpo": "y"})
+    assert r.status_code == 400 and "rimetti almeno un RdP" in r.get_json()["error"]
+    assert admin.put(f"/api/monitoraggi/{mese}/comunicazioni/367.479 CTER/indirizzi", json={"esclusi": [], "cc": []}).status_code == 200
     assert inviati[-1]["To"] == "prova@esempio.it"
     r = admin.get(f"/api/monitoraggi/{mese}/riepilogo").get_json()
     assert next(v for v in r["da_verificare"] if v["codice"] == "367.479 CTER")["richiesta"]["esito"] == "prova"

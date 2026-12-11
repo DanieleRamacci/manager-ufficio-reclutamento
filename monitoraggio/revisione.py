@@ -196,7 +196,11 @@ def richiesta(conn, m: dict, file: str, chiave: str) -> dict | None:
     del_bando = _righe_del_bando(righe, chiave)
     if not del_bando:
         return None
-    destinatari = list(dict.fromkeys((p.get("email") or "").strip().lower() for r in del_bando for p in r.get("rdp") or [] if p.get("email")))
+    # indirizzi come per le comunicazioni del monitoraggio: stessi RdP, tolti e aggiunti in copia salvati per questo bando e mese
+    msg = comunicazioni.messaggio(conn, m, chiave, righe) or {}
+    destinatari = msg.get("destinatari") or []
+    attivi = [p for p in msg.get("referenti") or [] if not p["escluso"]]
+    saluto = f"Gentile {attivi[0]['nome']}," if len(attivi) == 1 and attivi[0]["nome"] else "Gentili tutte e tutti,"
     link = m.get(f"link_{file}") or ""
     nome_file = (excel_mese.nome_scorrimenti if file == "scorrimenti" else excel_mese.nome_graduatorie)(m["mese_dati"])
     titolo = f" – {del_bando[0]['titolo_bando']}" if del_bando[0].get("titolo_bando") else ""
@@ -205,7 +209,7 @@ def richiesta(conn, m: dict, file: str, chiave: str) -> dict | None:
         prot = f" (prot. {a['protocollo']})" if a.get("protocollo") else ""
         return f"- atto del {comunicazioni._data_it(a.get('data'))}{prot}: {p}"
     elenco = "\n".join(voce(a, p) for a, p in problemi)
-    corpo = (f"{comunicazioni.INTESTAZIONE_EMAIL}\n\nGentili tutte e tutti,\n\nnel controllo del file {NOMI_FILE[file]} del monitoraggio di {mese_testo}, "
+    corpo = (f"{comunicazioni.INTESTAZIONE_EMAIL}\n\n{saluto}\n\nnel controllo del file {NOMI_FILE[file]} del monitoraggio di {mese_testo}, "
              f"per il bando {chiave}{titolo} risulta quanto segue:\n\n{elenco or '- (nessuna differenza rilevata)'}\n\n"
              f"Vi chiediamo di verificare e, se necessario, di aggiornare il file{f': {link}' if link else ''}.\n\n"
              "Potrebbe trattarsi anche di un nostro errore: in questo caso vi chiediamo di segnalarcelo rispondendo a questa email.\n\n"
@@ -213,30 +217,27 @@ def richiesta(conn, m: dict, file: str, chiave: str) -> dict | None:
     oggetto = f"Monitoraggio {mese_testo}. Bando n° {chiave}: verifica del file {NOMI_FILE[file]}"
     storico = [dict(r) for r in conn.execute("SELECT quando, esito, utente FROM richiesta_verifica WHERE mese = ? AND file = ? AND chiave = ? ORDER BY id DESC",
                                              (m["mese"], file, chiave))]
-    return {"file": file, "chiave": chiave, "destinatari": destinatari, "oggetto": oggetto, "corpo": corpo, "link": link, "nome_file": nome_file,
+    return {"file": file, "chiave": chiave, "destinatari": destinatari, **{k: msg.get(k) for k in (
+                "referenti", "esclusi", "cc_ufficio", "cc_aggiunti", "coordinatore", "cc_invio", "cc")}, "oggetto": oggetto, "corpo": corpo, "link": link, "nome_file": nome_file,
             "problemi": len(problemi), "storico": storico, "posta": posta.stato()}
 
 
 MODI = (None, "prova", "ufficiale")  # come nel pannello del messaggio: prova o casella dell'ufficio; None = regola generale
 
 
-def invia_richiesta(conn, m: dict, file: str, chiave: str, oggetto: str, corpo: str, utente: str | None, modo: str | None = None,
-                    destinatari: list | None = None) -> dict:
-    """`destinatari`: quelli rimasti dopo aver tolto chi non va (persone esterne all'ufficio...). Si può solo togliere,
-    mai aggiungere: vale l'elenco degli RdP del bando (richiesta dell'utente del 2026-12-11)."""
+def invia_richiesta(conn, m: dict, file: str, chiave: str, oggetto: str, corpo: str, utente: str | None, modo: str | None = None) -> dict:
+    """Destinatari e copie come le comunicazioni del monitoraggio: RdP tolti e persone aggiunte in copia si salvano
+    con «/comunicazioni/<codice>/indirizzi» e valgono per entrambe le email (richiesta dell'utente del 2026-12-11)."""
     if modo not in MODI:
         raise ValueError("Modo di invio non valido")
     anteprima = richiesta(conn, m, file, chiave)
     if anteprima is None:
         raise ValueError("Bando non trovato in questo monitoraggio")
-    if destinatari is not None:
-        scelti = {str(x).strip().lower() for x in destinatari}
-        anteprima["destinatari"] = [d for d in anteprima["destinatari"] if d in scelti]
     if not anteprima["destinatari"]:
-        raise ValueError("Nessun destinatario: lascia almeno un RdP" if destinatari is not None else "Nessuna email RdP per questo bando")
+        raise ValueError("Nessun destinatario: rimetti almeno un RdP" if anteprima.get("esclusi") else "Nessuna email RdP per questo bando")
     if comunicazioni.contiene_dati_candidati(oggetto, corpo):
         raise ValueError("Il testo sembra contenere un codice fiscale: invio bloccato")
-    prova = posta.invia(anteprima["destinatari"], oggetto, corpo, modo=modo)
+    prova = posta.invia(anteprima["destinatari"], oggetto, corpo, modo=modo, cc=anteprima.get("cc_invio") or None)
     conn.execute("INSERT INTO richiesta_verifica (mese, file, chiave, destinatari, oggetto, esito, utente, quando) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                  (m["mese"], file, chiave, json.dumps(anteprima["destinatari"]), oggetto, "prova" if prova else "inviata", utente, _adesso()))
     return {"ok": True, "prova": prova}
