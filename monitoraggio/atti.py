@@ -309,7 +309,8 @@ def _date_diverse(conn, righe: list[dict], atti_seg: list[dict]) -> None:
     altrove: dict = defaultdict(list)  # (fonte, protocollo) -> voci con bando, tipo e data
     for a in atti_seg:
         if a.get("protocollo") and str(a["protocollo"]) in cercati and a.get("in_ambito") and a.get("data"):
-            altrove[("segreteria", str(a["protocollo"]))].append({"numero_bando": a["numero_bando"], "bando_id": None, "categoria": a["categoria"], "data": a["data"]})
+            altrove[("segreteria", str(a["protocollo"]))].append({"numero_bando": a["numero_bando"], "bando_id": None, "categoria": a["categoria"], "data": a["data"],
+                                                                 "sottotipo": a.get("sottotipo")})
     elenco = sorted(cercati)
     for i in range(0, len(elenco), 500):
         parte = elenco[i:i + 500]
@@ -328,6 +329,10 @@ def _date_diverse(conn, righe: list[dict], atti_seg: list[dict]) -> None:
             voce = next((v for v in altrove.get((fonte, str(r["protocollo"])), []) if v["categoria"] == r["atto"] and v["data"] != r.get("data")
                          and ((v["bando_id"] is not None and v["bando_id"] == r.get("bando_id")) or (v["numero_bando"] and v["numero_bando"] == r.get("numero_bando")))), None)
             if voce:
+                if fonte == "segreteria" and r["atto"] == "scorrimento" and voce.get("sottotipo"):
+                    # la tipologia scritta nel file vale anche se la data è diversa (es. subentro letto come «utilizzo» dal titolo)
+                    r["sottotipo"], r["sottotipo_origine"] = voce["sottotipo"], "segreteria"
+                    r["subentro_atteso"] = r.get("subentro_atteso") or voce["sottotipo"] == "subentro"
                 cella.update(stato=PRESENTE, data_diversa=voce["data"], testo=f"data {_data_it(voce['data'])}", **({"url": voce["url"]} if voce.get("url") else {}))
                 r["note"].append(f"data diversa: nel {NOMI_FONTI[fonte]} l'atto (prot. {r['protocollo']}) ha la data {_data_it(voce['data'])}, "
                                  f"sulle altre fonti {_data_it(r.get('data'))}" if fonte == "segreteria" else

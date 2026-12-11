@@ -307,12 +307,13 @@ def test_data_diversa_nel_file_della_segreteria(db):
     _carica_segreteria(db, [_riga_bando("367.601", "0201000", "20/05/2026")],
                        [_riga_grad("367.601 FA ISTC", "0270086", datetime(2026, 6, 12))],
                        [_riga_scorr("367.700 RIC", 400001, datetime(2026, 10, 1), "Scorrimento"),  # il file copre anche novembre
-                        _riga_scorr("367.601 FA ISTC", 488100, datetime(2026, 12, 2), "Scorrimento")])
+                        _riga_scorr("367.601 FA ISTC", 488100, datetime(2026, 12, 2), "Subentro")])
     nov = next(r for r in atti.elenco_atti(db, "2026-11-01", "2026-11-30") if r["atto"] == "scorrimento")
     seg = nov["fonti"]["segreteria"]
     assert seg["stato"] == "presente" and seg["data_diversa"] == "2026-12-02" and nov["difforme"]
     assert any(n.startswith("data diversa: nel file della segreteria") and "02/12/2026" in n and "12/11/2026" in n for n in nov["note"])
     assert not any("non risulta" in t and "segreteria" in t for t in difformita.rilievi(nov))
+    assert (nov["sottotipo"], nov["sottotipo_origine"]) == ("subentro", "segreteria")  # la tipologia del file vale lo stesso
     dic = next(r for r in atti.elenco_atti(db, "2026-12-01", "2026-12-31") if r["atto"] == "scorrimento")
     assert dic["fonti"]["sol"]["data_diversa"] == "2026-11-12" and dic["fonti"]["urp"]["data_diversa"] == "2026-11-12"
     assert not difformita._correzione_accertata(nov["note"][0], nov)
