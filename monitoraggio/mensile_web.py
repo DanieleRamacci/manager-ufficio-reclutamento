@@ -6,7 +6,7 @@ from pathlib import Path
 
 from flask import Blueprint, jsonify, redirect, request, send_file, send_from_directory, session
 
-from . import esclusioni, atti, attivita, avvisi_scorrimenti, comunicazioni, protocollo_email, config, db, difformita, estrazione_sol, excel_mese, impostazioni, mensile, portale, posta, profili, punteggi, referenti, revisione, scorrimenti_compilato, sol_sessione, utenti
+from . import esclusioni, excel_compilati, atti, attivita, avvisi_scorrimenti, comunicazioni, protocollo_email, config, db, difformita, estrazione_sol, excel_mese, impostazioni, mensile, portale, posta, profili, punteggi, referenti, revisione, scorrimenti_compilato, sol_sessione, utenti
 
 STATIC = Path(__file__).resolve().parent / "static"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -1055,9 +1055,13 @@ def crea_blueprint_mensile(protezione=lambda f: f, solo_admin=lambda f: f, utent
         conn = _conn()
         try:
             m = _trova(conn, mese)
-            if not m or tipo not in ("scorrimenti", "graduatorie", "graduatorie-con-dati"):
+            if not m or tipo not in ("scorrimenti", "graduatorie", "graduatorie-con-dati", "scorrimenti-compilato", "graduatorie-compilato"):
                 return jsonify({"error": "File non trovato"}), 404
-            if tipo == "scorrimenti":
+            if tipo == "scorrimenti-compilato":  # compilati dal software, pronti da inviare (richiesta del 2026-12-11)
+                contenuto, nome = excel_compilati.excel_scorrimenti(conn, m), excel_mese.nome_scorrimenti(m["mese_dati"])
+            elif tipo == "graduatorie-compilato":
+                contenuto, nome = excel_compilati.excel_graduatorie(conn, m, _numeri_mobilita(conn, m)), excel_mese.nome_graduatorie(m["mese_dati"])
+            elif tipo == "scorrimenti":
                 contenuto, nome = excel_mese.excel_scorrimenti(), excel_mese.nome_scorrimenti(m["mese_dati"])
             elif tipo == "graduatorie":
                 contenuto, nome = excel_mese.excel_graduatorie_vuoto(), excel_mese.nome_graduatorie(m["mese_dati"])

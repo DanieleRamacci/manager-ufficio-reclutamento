@@ -88,6 +88,7 @@ def leggi_file(contenuto: bytes) -> dict:
                          "protocolli": sorted(set(dg) | set(rec)), "protocolli_dg": dg, "protocolli_rec": rec,
                          "tipologia": _testo(prendi("TIPOLOGIA")), "subentro": any(_SUBENTRO.search(t) for t in leggibili),
                          "nominativi": verifica_file.dividi_nominativi(prendi("NOMINATIV")),
+                         "struttura": _testo(prendi("STRUTTURA")), "prot_richiesta": _testo(prendi("RICHIESTA")), "dg": _testo(prendi("PROVVEDIMENTO DG")),
                          "posizioni": int(posizioni) if isinstance(posizioni, (int, float)) or str(posizioni or "").strip().isdigit() else None})
     wb.close()
     if not voci:
