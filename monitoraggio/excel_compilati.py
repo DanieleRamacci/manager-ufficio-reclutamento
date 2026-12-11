@@ -40,6 +40,17 @@ def _commento(testi: list[str]) -> Comment:
     return c
 
 
+def _salva(wb, con_note: bool) -> bytes:
+    """Il file da consegnare ad altri uffici non ha note (richiesta dell'utente del 2026-12-11): restano solo nella versione con le note."""
+    if not con_note:
+        for ws in wb.worksheets:
+            for riga in ws.iter_rows():
+                for cella in riga:
+                    if cella.comment is not None:
+                        cella.comment = None
+    return excel_mese._salva(wb)
+
+
 def _scheda(conn, r: dict):
     if r.get("scheda_sol_id"):
         s = conn.execute("SELECT * FROM scheda WHERE id = ?", (r["scheda_sol_id"],)).fetchone()
@@ -140,7 +151,7 @@ def _nomi_sol_punteggi(s, prot: str) -> list[dict]:
             for c in (dati or {}).get("candidati", []) if norm_protocollo(c.get("numero_protocollo_assunzione_idoneo") or "") == prot]
 
 
-def excel_scorrimenti(conn, m: dict) -> bytes:
+def excel_scorrimenti(conn, m: dict, con_note: bool = False) -> bytes:
     righe, fuori = _righe_del_mese(conn, m)
     dal, al = mensile.periodo_dati(m)
     wb = openpyxl.load_workbook(io.BytesIO(excel_mese.excel_scorrimenti()))
@@ -217,7 +228,7 @@ def excel_scorrimenti(conn, m: dict) -> bytes:
 
     for titolo, lista in per_foglio.items():
         _scrivi_foglio(wb[titolo], lista)
-    return excel_mese._salva(wb)
+    return _salva(wb, con_note)
 
 
 # ------------------------------------------------------------------ graduatorie e bandi
@@ -233,7 +244,7 @@ def _riga_vuota_graduatoria(r: dict, s) -> list:
     return v
 
 
-def excel_graduatorie(conn, m: dict, mobilita_numeri: set[str]) -> bytes:
+def excel_graduatorie(conn, m: dict, mobilita_numeri: set[str], con_note: bool = False) -> bytes:
     righe, fuori = _righe_del_mese(conn, m)
     dal, al = mensile.periodo_dati(m)
     estratte = estrazione_sol.tutte(conn, m["mese"])
@@ -312,4 +323,4 @@ def excel_graduatorie(conn, m: dict, mobilita_numeri: set[str]) -> bytes:
                 for c in range(1, len(intestazioni) + 1):
                     ws.cell(i, c).fill = arancione
                 ws.cell(i, 1).comment = _commento(nota)
-    return excel_mese._salva(wb)
+    return _salva(wb, con_note)

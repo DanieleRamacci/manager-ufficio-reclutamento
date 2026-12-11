@@ -46,7 +46,7 @@ def test_scorrimenti_compilato(db):
     # scartato a mano dal monitoraggio: non va nel file
     esclusioni.escludi(db, m["mese"], {"numero_bando": "367.601", "codice": "367.601 FA ISTC", "atto": "scorrimento", "protocollo": "488200",
                                        "data": "2026-11-20", "motivo": "cambio_data"}, "admin")
-    wb = openpyxl.load_workbook(io.BytesIO(excel_compilati.excel_scorrimenti(db, m)))
+    wb = openpyxl.load_workbook(io.BytesIO(excel_compilati.excel_scorrimenti(db, m, con_note=True)))
     ws = wb["FUNZ 5"]
     righe = [[c.value for c in r] for r in ws.iter_rows(min_row=3) if r[0].value and "TOTALE" not in str(r[0].value)]
     assert [(r[4], r[6], r[7]) for r in righe] == [("Nome Inventato", "488100 del 12/11/2026", "Subentro"), (None, "488300 del 25/11/2026", "Scorrimento")]
@@ -64,7 +64,7 @@ def test_scorrimenti_compilato(db):
 
 def test_graduatorie_compilato(db):
     m = _monitoraggio(db)
-    wb = openpyxl.load_workbook(io.BytesIO(excel_compilati.excel_graduatorie(db, m, set())))
+    wb = openpyxl.load_workbook(io.BytesIO(excel_compilati.excel_graduatorie(db, m, set(), con_note=True)))
     ws = wb["Graduatorie pubblicate"]
     intest = [c.value for c in ws[2]]
     righe = [r for r in ws.iter_rows(min_row=3) if r[0].value]
@@ -81,3 +81,11 @@ def test_scaricabili_dalla_pagina(ambiente, db):  # noqa: F811
     for tipo, nome in (("scorrimenti-compilato", "MODELLO-scorrimenti-novembre-26.xlsx"), ("graduatorie-compilato", "MODELLO-Graduatorie-e-bandi-pubblicati-novembre-26.xlsx")):
         r = admin.get(f"/api/monitoraggi/{m['mese']}/excel/{tipo}")
         assert r.status_code == 200 and nome in r.headers["Content-Disposition"] and r.headers["Cache-Control"] == "no-store"
+
+
+def test_file_da_consegnare_senza_note(db):
+    m = _monitoraggio(db)
+    for contenuto in (excel_compilati.excel_scorrimenti(db, m), excel_compilati.excel_graduatorie(db, m, set())):
+        wb = openpyxl.load_workbook(io.BytesIO(contenuto))
+        assert not any(c.comment for ws in wb.worksheets for r in ws.iter_rows() for c in r)
+        assert any(c.fill.fgColor.rgb.endswith(excel_compilati.ARANCIONE) for ws in wb.worksheets for r in ws.iter_rows(min_row=3) for c in r[:1])

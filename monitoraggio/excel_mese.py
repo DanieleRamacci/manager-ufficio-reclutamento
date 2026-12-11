@@ -30,12 +30,12 @@ def etichetta_file(mese: str) -> str:
     return f"{MESI[int(numero) - 1]}-{anno[2:]}"
 
 
-def nome_scorrimenti(mese: str) -> str:
-    return f"MODELLO-scorrimenti-{etichetta_file(mese)}.xlsx"
+def nome_scorrimenti(mese: str, con_note: bool = False) -> str:
+    return f"MODELLO-scorrimenti-{etichetta_file(mese)}{'-con-note' if con_note else ''}.xlsx"
 
 
-def nome_graduatorie(mese: str) -> str:
-    return f"MODELLO-Graduatorie-e-bandi-pubblicati-{etichetta_file(mese)}.xlsx"
+def nome_graduatorie(mese: str, con_note: bool = False) -> str:
+    return f"MODELLO-Graduatorie-e-bandi-pubblicati-{etichetta_file(mese)}{'-con-note' if con_note else ''}.xlsx"
 
 
 def _copia_stile(da, a) -> None:

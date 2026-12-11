@@ -1058,9 +1058,11 @@ def crea_blueprint_mensile(protezione=lambda f: f, solo_admin=lambda f: f, utent
             if not m or tipo not in ("scorrimenti", "graduatorie", "graduatorie-con-dati", "scorrimenti-compilato", "graduatorie-compilato"):
                 return jsonify({"error": "File non trovato"}), 404
             if tipo == "scorrimenti-compilato":  # compilati dal software, pronti da inviare (richiesta del 2026-12-11)
-                contenuto, nome = excel_compilati.excel_scorrimenti(conn, m), excel_mese.nome_scorrimenti(m["mese_dati"])
+                note = request.args.get("note") == "1"  # la versione con le note è solo per chi controlla
+                contenuto, nome = excel_compilati.excel_scorrimenti(conn, m, note), excel_mese.nome_scorrimenti(m["mese_dati"], note)
             elif tipo == "graduatorie-compilato":
-                contenuto, nome = excel_compilati.excel_graduatorie(conn, m, _numeri_mobilita(conn, m)), excel_mese.nome_graduatorie(m["mese_dati"])
+                note = request.args.get("note") == "1"
+                contenuto, nome = excel_compilati.excel_graduatorie(conn, m, _numeri_mobilita(conn, m), note), excel_mese.nome_graduatorie(m["mese_dati"], note)
             elif tipo == "scorrimenti":
                 contenuto, nome = excel_mese.excel_scorrimenti(), excel_mese.nome_scorrimenti(m["mese_dati"])
             elif tipo == "graduatorie":
