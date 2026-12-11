@@ -280,7 +280,8 @@ def _correzione_accertata(testo: str, riga: dict) -> bool:
     if riga.get("dati_corretti") or riga.get("escluso"):  # verificato a mano, o atto tolto a mano dal monitoraggio  # verificato a mano: i dati sono giusti, era un errore di lettura del software
         return True
     if testo.startswith("data diversa"):  # corretta quando nessuna fonte ha più l'atto con un'altra data
-        return not any(c.get("data_diversa") for c in (riga.get("fonti") or {}).values())
+        return not any(c.get("data_diversa") for c in (riga.get("fonti") or {}).values()) \
+            and not any(n.startswith("data diversa") for n in riga.get("note") or [])
     if "non risulta tra i dati" in testo:
         # su URP senza protocollo: il rilievo resta, ma con il testo preciso («senza numero e data di protocollo»)
         return next((_presente(riga, f) or bool((riga.get("fonti") or {}).get(f, {}).get("senza_protocollo"))

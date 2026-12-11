@@ -311,9 +311,54 @@ def test_data_diversa_nel_file_della_segreteria(db):
     nov = next(r for r in atti.elenco_atti(db, "2026-11-01", "2026-11-30") if r["atto"] == "scorrimento")
     seg = nov["fonti"]["segreteria"]
     assert seg["stato"] == "presente" and seg["data_diversa"] == "2026-12-02" and nov["difforme"]
-    assert any(n.startswith("data diversa: nel file della segreteria") and "02/12/2026" in n and "12/11/2026" in n for n in nov["note"])
+    assert any(n.startswith("data diversa nel file della segreteria") and "02/12/2026" in n and "12/11/2026" in n
+               and "monitoraggio di dicembre 2026" in n for n in nov["note"])
+    assert nov["dubbio_data"]["mese_segreteria"] == "dicembre 2026" and not nov["dubbio_data"]["file_da_correggere"]
     assert not any("non risulta" in t and "segreteria" in t for t in difformita.rilievi(nov))
     assert (nov["sottotipo"], nov["sottotipo_origine"]) == ("subentro", "segreteria")  # la tipologia del file vale lo stesso
     dic = next(r for r in atti.elenco_atti(db, "2026-12-01", "2026-12-31") if r["atto"] == "scorrimento")
     assert dic["fonti"]["sol"]["data_diversa"] == "2026-11-12" and dic["fonti"]["urp"]["data_diversa"] == "2026-11-12"
     assert not difformita._correzione_accertata(nov["note"][0], nov)
+
+
+def _protocollo_titulus(db, numero, data):
+    db.execute("INSERT INTO protocollo_email (numero, anno, data, oggetto, prima_ricezione) VALUES (?, ?, ?, ?, ?)", (numero, data[:4], data, "Scorrimento", data))
+
+
+def _scorrimento_con_date(db, data_seg):
+    salva(db, "sol", [scheda("sol", "s1", "367.601 FA ISTC", "367.601", data="2026-05-20",
+                             documenti=[doc("x1", "scorrimento", "488100", "2026-11-12")])])
+    collegamento.collega(db)
+    _carica_segreteria(db, [_riga_bando("367.601", "0201000", "20/05/2026")],
+                       [_riga_grad("367.601 FA ISTC", "0270086", datetime(2026, 6, 12))],
+                       [_riga_scorr("367.700 RIC", 400001, datetime(2026, 10, 1), "Scorrimento"), _riga_scorr("367.601 FA ISTC", 488100, data_seg, "Scorrimento")])
+
+
+def test_data_diversa_il_protocollo_da_ragione_al_file(db):
+    """Il file della segreteria è il riferimento: se il protocollo conferma il file, è SOL da correggere."""
+    _scorrimento_con_date(db, datetime(2026, 12, 2))
+    _protocollo_titulus(db, "488100", "2026-12-02")
+    nov = next(r for r in atti.elenco_atti(db, "2026-11-01", "2026-11-30") if r["atto"] == "scorrimento")
+    assert any("protocollo (Titulus) ha la data 02/12/2026 come il file: da correggere Selezioni Online" in n for n in nov["note"])
+    dic = next(r for r in atti.elenco_atti(db, "2026-12-01", "2026-12-31") if r["atto"] == "scorrimento")
+    assert any(n.startswith("data diversa: su Selezioni Online") and "fonte di riferimento" in n and "come il protocollo" in n for n in dic["note"])
+    assert not dic.get("dubbio_data") and not dic.get("data_file_da_correggere")
+
+
+def test_data_diversa_il_protocollo_da_ragione_alle_altre_fonti(db):
+    """Se il protocollo ha la data di SOL, la difformità è nel file della segreteria, detta chiaramente in tutti e due i mesi."""
+    _scorrimento_con_date(db, datetime(2026, 12, 2))
+    _protocollo_titulus(db, "488100", "2026-11-12")
+    nov = next(r for r in atti.elenco_atti(db, "2026-11-01", "2026-11-30") if r["atto"] == "scorrimento")
+    assert nov["dubbio_data"]["file_da_correggere"] and any("da correggere il file della segreteria" in n for n in nov["note"])
+    dic = next(r for r in atti.elenco_atti(db, "2026-12-01", "2026-12-31") if r["atto"] == "scorrimento")
+    assert dic["data_file_da_correggere"] and any(n.startswith("data diversa nel file della segreteria") and "da correggere il file" in n for n in dic["note"])
+
+
+def test_file_della_segreteria_con_data_diversa_dal_protocollo(db):
+    """Anche con SOL e file d'accordo nel mese: se il protocollo ha un'altra data, il file è da correggere."""
+    _scorrimento_con_date(db, datetime(2026, 11, 12))
+    _protocollo_titulus(db, "488100", "2026-11-10")
+    nov = next(r for r in atti.elenco_atti(db, "2026-11-01", "2026-11-30") if r["atto"] == "scorrimento")
+    assert nov["data_file_da_correggere"] and nov["difforme"]
+    assert any("protocollo (Titulus) ha la data 10/11/2026" in n for n in nov["note"])

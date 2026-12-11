@@ -294,20 +294,41 @@ def sedi_da_controllare(conn) -> int:
 
 
 NOMI_FONTI = {"sol": "Selezioni Online", "urp": "URP", "segreteria": "file della segreteria"}
+MESI = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre")
 
 
 def _data_it(iso: str | None) -> str:
     return "/".join(reversed(iso[:10].split("-"))) if iso else ""
 
 
+def _date_protocollo(conn, protocolli: set[str]) -> dict[str, list[str]]:
+    """Date di protocollo ufficiali (Titulus), dalle email di protocollo ricevute: numero -> date (una per anno)."""
+    date: dict = defaultdict(list)
+    elenco = sorted(protocolli)
+    for i in range(0, len(elenco), 500):
+        parte = elenco[i:i + 500]
+        for p in conn.execute(f"SELECT numero, data FROM protocollo_email WHERE numero IN ({', '.join('?' * len(parte))})", parte):
+            date[str(p["numero"])].append(p["data"])
+    return date
+
+
+def _mese_it(iso: str) -> str:
+    return f"{MESI[int(iso[5:7]) - 1]} {iso[:4]}"
+
+
+def _nomi(fonti: list[str]) -> str:
+    nomi = [NOMI_FONTI[f] for f in fonti]
+    return " e ".join(nomi) if len(nomi) < 3 else ", ".join(nomi[:-1]) + " e " + nomi[-1]
+
+
 def _date_diverse(conn, righe: list[dict], atti_seg: list[dict]) -> None:
     """Stesso atto (bando, tipo e protocollo) su una fonte con un'altra data, fuori dal periodo: non è «mancante» ma
-    «data diversa» (richiesta dell'utente del 2026-12-11: data cambiata nel file della segreteria, URP e SOL con la vecchia)."""
+    «data diversa» (richiesta dell'utente del 2026-12-11: data cambiata nel file della segreteria, URP e SOL con la vecchia).
+    Il file della segreteria è la fonte di riferimento: l'atto vale nel mese della sua data; nel mese delle altre fonti resta
+    come dubbio. La data di protocollo (Titulus, dalle email di protocollo) dice se a sbagliare è il file o le altre fonti."""
     cercati = {str(r["protocollo"]) for r in righe if r.get("protocollo") and any(c["stato"] == MANCANTE for c in r["fonti"].values())}
-    if not cercati:
-        return
     altrove: dict = defaultdict(list)  # (fonte, protocollo) -> voci con bando, tipo e data
-    for a in atti_seg:
+    for a in atti_seg if cercati else ():
         if a.get("protocollo") and str(a["protocollo"]) in cercati and a.get("in_ambito") and a.get("data"):
             altrove[("segreteria", str(a["protocollo"]))].append({"numero_bando": a["numero_bando"], "bando_id": None, "categoria": a["categoria"], "data": a["data"],
                                                                  "sottotipo": a.get("sottotipo")})
@@ -320,24 +341,71 @@ def _date_diverse(conn, righe: list[dict], atti_seg: list[dict]) -> None:
             if d["data_protocollo"]:
                 altrove[(d["fonte"], str(d["protocollo"]))].append({"numero_bando": d["numero_bando"], "bando_id": d["bando_id"], "categoria": d["categoria"],
                                                                     "data": d["data_protocollo"], "url": d["url"]})
+    titulus = _date_protocollo(conn, {str(r["protocollo"]) for r in righe if r.get("protocollo")})
+
+    def data_titulus(protocollo, *date):
+        """La data di protocollo dello stesso anno di una delle date dell'atto (i numeri ricominciano ogni anno)."""
+        anni = {d[:4] for d in date if d}
+        return next((d for d in titulus.get(str(protocollo), []) if d[:4] in anni), None)
+
     for r in righe:
         if not r.get("protocollo"):
             continue
+        prot = r["protocollo"]
         for fonte, cella in r["fonti"].items():
             if cella["stato"] != MANCANTE or cella.get("senza_protocollo"):
                 continue
-            voce = next((v for v in altrove.get((fonte, str(r["protocollo"])), []) if v["categoria"] == r["atto"] and v["data"] != r.get("data")
+            voce = next((v for v in altrove.get((fonte, str(prot)), []) if v["categoria"] == r["atto"] and v["data"] != r.get("data")
                          and ((v["bando_id"] is not None and v["bando_id"] == r.get("bando_id")) or (v["numero_bando"] and v["numero_bando"] == r.get("numero_bando")))), None)
-            if voce:
-                if fonte == "segreteria" and r["atto"] == "scorrimento" and voce.get("sottotipo"):
-                    # la tipologia scritta nel file vale anche se la data è diversa (es. subentro letto come «utilizzo» dal titolo)
-                    r["sottotipo"], r["sottotipo_origine"] = voce["sottotipo"], "segreteria"
-                    r["subentro_atteso"] = r.get("subentro_atteso") or voce["sottotipo"] == "subentro"
-                cella.update(stato=PRESENTE, data_diversa=voce["data"], testo=f"data {_data_it(voce['data'])}", **({"url": voce["url"]} if voce.get("url") else {}))
-                r["note"].append(f"data diversa: nel {NOMI_FONTI[fonte]} l'atto (prot. {r['protocollo']}) ha la data {_data_it(voce['data'])}, "
-                                 f"sulle altre fonti {_data_it(r.get('data'))}" if fonte == "segreteria" else
-                                 f"data diversa: su {NOMI_FONTI[fonte]} l'atto (prot. {r['protocollo']}) ha la data {_data_it(voce['data'])}, "
-                                 f"sulle altre fonti {_data_it(r.get('data'))}")
+            if not voce:
+                continue
+            if fonte == "segreteria" and r["atto"] == "scorrimento" and voce.get("sottotipo"):
+                # la tipologia scritta nel file vale anche se la data è diversa (es. subentro letto come «utilizzo» dal titolo)
+                r["sottotipo"], r["sottotipo_origine"] = voce["sottotipo"], "segreteria"
+                r["subentro_atteso"] = r.get("subentro_atteso") or voce["sottotipo"] == "subentro"
+            cella.update(stato=PRESENTE, data_diversa=voce["data"], testo=f"data {_data_it(voce['data'])}", **({"url": voce["url"]} if voce.get("url") else {}))
+            if fonte == "segreteria":
+                # l'atto è qui per le date di SOL/URP, ma nel file della segreteria (riferimento) è in un altro mese: è un dubbio
+                altre = [f for f, c in r["fonti"].items() if f != "segreteria" and c["stato"] == PRESENTE and not c.get("data_diversa")]
+                tit = data_titulus(prot, voce["data"], r.get("data"))
+                sbaglia_file = tit is not None and tit == r.get("data")
+                testo = (f"data diversa nel file della segreteria: il file (fonte di riferimento) ha l'atto (prot. {prot}) con la data {_data_it(voce['data'])}, "
+                         f"{_nomi(altre) or 'le altre fonti'} con la data {_data_it(r.get('data'))}")
+                if tit and sbaglia_file:
+                    testo += f"; il protocollo (Titulus) ha la data {_data_it(tit)} come {_nomi(altre) or 'le altre fonti'}: da correggere il file della segreteria"
+                elif tit and tit == voce["data"]:
+                    testo += f"; il protocollo (Titulus) ha la data {_data_it(tit)} come il file: da correggere {_nomi(altre) or 'le altre fonti'}"
+                elif tit:
+                    testo += f"; il protocollo (Titulus) ha la data {_data_it(tit)}"
+                testo += f" — l'atto è nel monitoraggio di {_mese_it(voce['data'])}, qui resta da verificare"
+                r["note"].append(testo)
+                r["dubbio_data"] = {"data_segreteria": voce["data"], "data_protocollo": tit, "mese_segreteria": _mese_it(voce["data"]),
+                                    "file_da_correggere": sbaglia_file}
+            else:
+                # l'atto è qui per la data del file della segreteria; SOL o URP hanno un'altra data
+                seg = r["fonti"].get("segreteria", {})
+                data_file = r.get("data") if seg.get("stato") == PRESENTE and not seg.get("data_diversa") else None
+                tit = data_titulus(prot, voce["data"], r.get("data"))
+                if data_file and tit and tit == voce["data"]:
+                    r["note"].append(f"data diversa nel file della segreteria: il file ha l'atto (prot. {prot}) con la data {_data_it(data_file)}, ma il protocollo (Titulus) "
+                                     f"e {NOMI_FONTI[fonte]} hanno la data {_data_it(voce['data'])}: da correggere il file della segreteria")
+                    r["data_file_da_correggere"] = True
+                else:
+                    conferma = ", come il protocollo (Titulus)" if data_file and tit == data_file else ""
+                    rif = "nel file della segreteria (fonte di riferimento)" if data_file else "sulle altre fonti"
+                    r["note"].append(f"data diversa: su {NOMI_FONTI[fonte]} l'atto (prot. {prot}) ha la data {_data_it(voce['data'])}, "
+                                     f"{rif} {_data_it(r.get('data'))}{conferma}")
+    # file della segreteria e protocollo (Titulus) in disaccordo anche quando le altre fonti non c'entrano
+    for r in righe:
+        seg = r["fonti"].get("segreteria", {})
+        if not r.get("protocollo") or seg.get("stato") != PRESENTE or seg.get("data_diversa") or r.get("data_file_da_correggere") \
+                or any(n.startswith("data diversa nel file") for n in r["note"]):
+            continue
+        tit = data_titulus(r["protocollo"], r.get("data"))
+        if tit and tit != r.get("data"):
+            r["note"].append(f"data diversa nel file della segreteria: il file ha l'atto (prot. {r['protocollo']}) con la data {_data_it(r.get('data'))}, "
+                             f"ma il protocollo (Titulus) ha la data {_data_it(tit)}: da correggere il file della segreteria")
+            r["data_file_da_correggere"] = True
 
 
 def elenco_atti(conn, dal: str | None = None, al: str | None = None, con_senza_esito: bool = False) -> list[dict]:

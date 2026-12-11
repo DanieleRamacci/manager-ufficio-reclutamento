@@ -44,7 +44,8 @@ def righe_mese(conn, monitoraggio: dict, tipologie: list[str] | None = None, con
         testi = difformita.rilievi(r) if r["atto"] in difformita.ATTI_SEGUITI and r.get("difforme") else []
         c = inviate.get(chiave(r)) or inviate.get(r.get("numero_bando") or "")
         storico = storico_comunicazioni.get(chiave(r)) or storico_comunicazioni.get(r.get("numero_bando") or "") or []
-        comunicazione = ({"stato": "escluso"} if r.get("escluso") else {"stato": "in_attesa"} if in_attesa else {"stato": "in_regola"} if not testi else
+        # dubbio sulla data: nel file della segreteria (riferimento) l'atto è in un altro mese, dove si comunica
+        comunicazione = ({"stato": "escluso"} if r.get("escluso") else {"stato": "dubbio"} if r.get("dubbio_data") and testi else {"stato": "in_attesa"} if in_attesa else {"stato": "in_regola"} if not testi else
                          {k: c.get(k) for k in ("stato", "quando", "id", "canale")} if c else {"stato": "da_inviare"})
         comunicazione["storico"] = storico
         righe.append({**r, "chiave": chiave(r), "n_gestione": mensile.numero_gestione(conn, chiave(r)) if chiave(r) else None,
@@ -95,7 +96,8 @@ def conteggi(righe: list[dict]) -> dict:
     return {"atti": len(righe), "difformita": len(con_difformita), "bandi": len(per_codice),
             "da_inviare": sum(s == "da_inviare" for s in per_codice.values()),
             "da_confermare": sum(s == "da_confermare" for s in per_codice.values()),
-            "inviate": sum(s in ("inviata", "inviata_a_mano") for s in per_codice.values())}
+            "inviate": sum(s in ("inviata", "inviata_a_mano") for s in per_codice.values()),
+            "dubbi": sum(bool(r.get("dubbio_data")) for r in righe)}
 
 
 def allineamento(conn, mese_dati: str) -> list[dict]:
