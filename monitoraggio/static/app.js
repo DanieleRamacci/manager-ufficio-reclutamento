@@ -87,7 +87,7 @@ window.App = (() => {
   function cellaFonte(riga, chiave) {
     const c = riga.fonti?.[chiave] || {};
     const diverso = c.stato === "presente" && riga.protocollo_diverso && c.protocollo && riga.protocollo && String(c.protocollo) !== String(riga.protocollo);
-    const [classe, testoStato] = diverso ? ["f-diverso", "protocollo diverso"] : c.stato === "presente" ? ["f-presente", "presente"]
+    const [classe, testoStato] = diverso ? ["f-diverso", "protocollo diverso"] : c.data_diversa ? ["f-diverso", "data diversa"] : c.stato === "presente" ? ["f-presente", "presente"]
       : c.stato === "mancante" ? ["f-mancante", "mancante"] : c.stato === "non_applicabile" ? ["f-na", "fuori periodo"] : c.stato === "in_attesa" ? ["f-nonprev", "in attesa"] : ["f-nonprev", "non caricato"];
     const testo = c.testo || testoStato;  // spec 012: «non nel file», «nessun esito»
     const contenuto = `${esc(testo)}${c.stato === "presente" ? `<small>${esc(c.protocollo || "")}</small>` : ""}${c.automatico ? `<small title="Protocollo approvato dalle email di Titulus, non ancora nel file caricato">aggiunto automaticamente</small>` : ""}`;

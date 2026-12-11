@@ -293,6 +293,48 @@ def sedi_da_controllare(conn) -> int:
     return sum(1 for x in senza_esito(conn) if x["tipo"] == "sede" and not verifiche.get(x["scheda"]["id"]))
 
 
+NOMI_FONTI = {"sol": "Selezioni Online", "urp": "URP", "segreteria": "file della segreteria"}
+
+
+def _data_it(iso: str | None) -> str:
+    return "/".join(reversed(iso[:10].split("-"))) if iso else ""
+
+
+def _date_diverse(conn, righe: list[dict], atti_seg: list[dict]) -> None:
+    """Stesso atto (bando, tipo e protocollo) su una fonte con un'altra data, fuori dal periodo: non è «mancante» ma
+    «data diversa» (richiesta dell'utente del 2026-12-11: data cambiata nel file della segreteria, URP e SOL con la vecchia)."""
+    cercati = {str(r["protocollo"]) for r in righe if r.get("protocollo") and any(c["stato"] == MANCANTE for c in r["fonti"].values())}
+    if not cercati:
+        return
+    altrove: dict = defaultdict(list)  # (fonte, protocollo) -> voci con bando, tipo e data
+    for a in atti_seg:
+        if a.get("protocollo") and str(a["protocollo"]) in cercati and a.get("in_ambito") and a.get("data"):
+            altrove[("segreteria", str(a["protocollo"]))].append({"numero_bando": a["numero_bando"], "bando_id": None, "categoria": a["categoria"], "data": a["data"]})
+    elenco = sorted(cercati)
+    for i in range(0, len(elenco), 500):
+        parte = elenco[i:i + 500]
+        for d in conn.execute(
+                f"SELECT s.fonte, s.bando_id, s.numero_bando, d.categoria, d.protocollo, d.data_protocollo, d.url FROM documento d "
+                f"JOIN scheda s ON s.id = d.scheda_id WHERE d.presente = 1 AND s.presente = 1 AND d.protocollo IN ({', '.join('?' * len(parte))})", parte):
+            if d["data_protocollo"]:
+                altrove[(d["fonte"], str(d["protocollo"]))].append({"numero_bando": d["numero_bando"], "bando_id": d["bando_id"], "categoria": d["categoria"],
+                                                                    "data": d["data_protocollo"], "url": d["url"]})
+    for r in righe:
+        if not r.get("protocollo"):
+            continue
+        for fonte, cella in r["fonti"].items():
+            if cella["stato"] != MANCANTE or cella.get("senza_protocollo"):
+                continue
+            voce = next((v for v in altrove.get((fonte, str(r["protocollo"])), []) if v["categoria"] == r["atto"] and v["data"] != r.get("data")
+                         and ((v["bando_id"] is not None and v["bando_id"] == r.get("bando_id")) or (v["numero_bando"] and v["numero_bando"] == r.get("numero_bando")))), None)
+            if voce:
+                cella.update(stato=PRESENTE, data_diversa=voce["data"], testo=f"data {_data_it(voce['data'])}", **({"url": voce["url"]} if voce.get("url") else {}))
+                r["note"].append(f"data diversa: nel {NOMI_FONTI[fonte]} l'atto (prot. {r['protocollo']}) ha la data {_data_it(voce['data'])}, "
+                                 f"sulle altre fonti {_data_it(r.get('data'))}" if fonte == "segreteria" else
+                                 f"data diversa: su {NOMI_FONTI[fonte]} l'atto (prot. {r['protocollo']}) ha la data {_data_it(voce['data'])}, "
+                                 f"sulle altre fonti {_data_it(r.get('data'))}")
+
+
 def elenco_atti(conn, dal: str | None = None, al: str | None = None, con_senza_esito: bool = False) -> list[dict]:
     """`con_senza_esito`: aggiunge i concorsi senza esito (spec 012), solo per lo stato complessivo."""
     dal = dal or config.monitoraggio_dal().isoformat()
@@ -604,6 +646,8 @@ def elenco_atti(conn, dal: str | None = None, al: str | None = None, con_senza_e
                             if x["sede"] is None or not sede or str(x["sede"]).lstrip("0") == sede), None)
             if doc_urp:
                 r["fonti"]["urp"].update(senza_protocollo=True, testo="senza protocollo", url=doc_urp["url"] or r["fonti"]["urp"].get("url"))
+
+    _date_diverse(conn, righe, atti_seg)
 
     for r in righe:
         if r["bando_id"] is not None:
