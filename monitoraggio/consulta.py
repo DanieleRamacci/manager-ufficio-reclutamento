@@ -11,7 +11,7 @@ from pathlib import Path
 
 from flask import Blueprint, jsonify, redirect, request, send_from_directory
 
-from . import atti, comunicazioni, config, difformita, esporta, mensile, portale, profili, punteggi, revisione, utenti
+from . import atti, comunicazioni, conferme, config, difformita, esporta, mensile, portale, profili, punteggi, revisione, strutture, utenti
 
 _STATIC = Path(__file__).resolve().parent / "static"
 PAGINE_SITO = "/monitoraggio/consulta"
@@ -40,7 +40,7 @@ def visitatore_sito(intestazioni_sol) -> Visitatore | None:
     ruolo = utenti.ruolo_corrente()
     anteprima = utenti.vista_come()
     chi = anteprima or utenti.corrente()
-    if ruolo in (utenti.AMMINISTRATORE, utenti.DIRIGENTE):
+    if ruolo in (utenti.AMMINISTRATORE, utenti.SUPPORTO, utenti.DIRIGENTE):
         return Visitatore(chi, tutto=True, candidati=bool(intestazioni_sol()), anteprima=bool(anteprima))
     if ruolo == utenti.SEGRETERIA:  # tutti i bandi e le difformità; i punteggi solo dove è RdP
         return Visitatore(chi, emails=utenti.email_correnti(), tutto=True, punteggi=False, anteprima=bool(anteprima))
@@ -204,6 +204,52 @@ def monitoraggio(conn, v: Visitatore, mese: str) -> dict | None:
     return base
 
 
+# --- spec 014: i file che si inviano e le conferme dei referenti, riga per riga (decisioni dell'utente del 2026-12-14)
+def file_del_mese(conn, v: Visitatore, mese: str) -> dict | None:
+    m = conferme.leggi_mese(conn, mese)
+    if not m:
+        return None
+    if v.senza_bandi:
+        return {"file": None}
+    emails = None if (v.tutto and v.punteggi) else set(v.emails)  # dirigenti: tutto, senza conferme
+    return {**conferme.vista(conn, m, emails), "stato": m["stato"], "titolo": comunicazioni.titolo_mese(m["mese_dati"]),
+            "puo_confermare": emails is not None and not v.anteprima}
+
+
+def _conferma(v: Visitatore | None, mese: str, annulla: bool, utente: str | None = None):
+    if v is None or v.anteprima:
+        return jsonify({"error": "Anteprima o accesso non consentito: la conferma non viene registrata"}), 403
+    conn = portale._conn()
+    try:
+        m = conferme.leggi_mese(conn, mese)
+        if not m:
+            return jsonify({"error": "Monitoraggio non trovato"}), 404
+        dati = request.get_json(silent=True) or {}
+        if annulla:
+            conferme.annulla(conn, m, set(v.emails), dati)
+        else:
+            conferme.conferma(conn, m, set(v.emails), dati, utente)
+        return jsonify({"ok": True})
+    except PermissionError as e:
+        return jsonify({"error": str(e)}), 403
+    except LookupError as e:
+        return jsonify({"error": str(e)}), 409
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    finally:
+        conn.close()
+
+
+def _strutture():
+    conn = portale._conn()
+    try:
+        risposta = jsonify({"strutture": strutture.elenco(conn)})
+    finally:
+        conn.close()
+    risposta.headers["Cache-Control"] = "no-store"
+    return risposta
+
+
 def _periodo() -> tuple[str | None, str | None]:
     """Dal/al della richiesta, solo date valide (AAAA-MM-GG)."""
     import re
@@ -267,6 +313,26 @@ def crea_blueprint_consulta(protezione=lambda f: f, intestazioni_sol=lambda: Non
     @protezione
     def api_monitoraggio(mese: str):
         return _rispondi(chi(), monitoraggio, mese)
+
+    @bp.get("/api/consulta/monitoraggi/<mese>/file")
+    @protezione
+    def api_file(mese: str):
+        return _rispondi(chi(), file_del_mese, mese)
+
+    @bp.post("/api/consulta/monitoraggi/<mese>/conferma")
+    @protezione
+    def api_conferma(mese: str):
+        return _conferma(chi(), mese, False, utenti.corrente())
+
+    @bp.post("/api/consulta/monitoraggi/<mese>/conferma/annulla")
+    @protezione
+    def api_conferma_annulla(mese: str):
+        return _conferma(chi(), mese, True)
+
+    @bp.get("/api/consulta/strutture")
+    @protezione
+    def api_strutture():
+        return _strutture() if chi() else (jsonify({"error": "Accesso non consentito"}), 403)
 
     @bp.route("/api/consulta/candidati/<int:scheda_id>", methods=["GET", "POST"])
     @protezione
@@ -353,3 +419,31 @@ def api_area_monitoraggi():
 @portale.serve_referente
 def api_area_monitoraggio(mese: str):
     return _rispondi(_visitatore_area(), monitoraggio, mese)
+
+
+@bp_area.get("/api/area-referenti/consulta/monitoraggi/<mese>/file")
+@portale.solo_se_attiva
+@portale.serve_referente
+def api_area_file(mese: str):
+    return _rispondi(_visitatore_area(), file_del_mese, mese)
+
+
+@bp_area.post("/api/area-referenti/consulta/monitoraggi/<mese>/conferma")
+@portale.solo_se_attiva
+@portale.serve_referente
+def api_area_conferma(mese: str):
+    return _conferma(_visitatore_area(), mese, False)
+
+
+@bp_area.post("/api/area-referenti/consulta/monitoraggi/<mese>/conferma/annulla")
+@portale.solo_se_attiva
+@portale.serve_referente
+def api_area_conferma_annulla(mese: str):
+    return _conferma(_visitatore_area(), mese, True)
+
+
+@bp_area.get("/api/area-referenti/consulta/strutture")
+@portale.solo_se_attiva
+@portale.serve_referente
+def api_area_strutture():
+    return _strutture() if _visitatore_area() else (jsonify({"error": "Accesso non consentito"}), 403)

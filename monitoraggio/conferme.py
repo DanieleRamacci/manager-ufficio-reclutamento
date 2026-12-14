@@ -1,0 +1,249 @@
+"""Conferma dei referenti, riga per riga, sui file del monitoraggio (spec 014, decisioni dell'utente del 2026-12-14).
+
+Gli RdP vedono i file che si inviano (gli stessi che si scaricano) come tabelle e confermano le righe dei loro bandi con un
+pulsante: accanto alla riga compare chi l'ha confermata e quando. Qualunque RdP del bando può confermare (l'ufficio non sa
+chi tra loro ha seguito l'atto). Niente email e niente anomalie: chi non conferma corregge i dati su Selezioni Online.
+L'unico dato che il referente corregge qui è la sede di assegnazione degli scorrimenti (viene dal PDF del provvedimento,
+non da Selezioni Online): la sede scelta dalla lista o scritta a mano vale nel file scaricato.
+
+Una conferma vale finché la riga resta la stessa (impronta dei suoi dati); nelle graduatorie una conferma per graduatoria,
+sulla sua prima riga. Fuori dai propri bandi il referente vede le righe senza i dati personali.
+"""
+import hashlib
+import json
+import time
+from datetime import date, datetime, timezone
+
+from . import excel_compilati, mensile, strutture, utenti, verifica_file
+from .normalizza import numero_bando as norm_numero_bando
+from .normalizza import protocollo as norm_protocollo
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS conferma_riga (
+    id INTEGER PRIMARY KEY,
+    mese TEXT NOT NULL,
+    file TEXT NOT NULL,
+    chiave TEXT NOT NULL,
+    impronta TEXT NOT NULL,
+    numero_bando TEXT,
+    email TEXT NOT NULL,
+    nome TEXT,
+    quando TEXT NOT NULL,
+    sede TEXT,
+    sede_origine TEXT,
+    annullata_il TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_conferma_riga ON conferma_riga (mese, file, chiave);
+"""
+FILE = ("scorrimenti", "graduatorie")
+PERSONALI = {"NOMINATIVI SCORRIMENTI", "Username", "Cognome", "Nome", "Data di nascita", "Codice Fiscale", "Email", "Email PEC"}
+FOGLI_BANDI = ("Bandi pubblicati", "Mobilità pubblicate")
+ORIGINI_SEDE = ("pdf", "lista", "mano")
+_cache: dict = {}
+DURATA_CACHE = 90  # secondi: la vista dei referenti non rigenera i file a ogni pagina
+
+
+def _adesso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _testo(v) -> str:
+    if isinstance(v, (datetime, date)):
+        return v.strftime("%d/%m/%Y")
+    return "" if v is None else " ".join(str(v).split())
+
+
+def _impronta(valori) -> str:
+    return hashlib.sha1(json.dumps([_testo(v) for v in valori], ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def _protocollo_di(testo) -> str:
+    t = _testo(testo).split(" ")[0]
+    return norm_protocollo(t) if t else ""
+
+
+def chiave_scorrimento(codice, protocollo_testo, persona) -> str:
+    return f"s|{norm_numero_bando(_testo(codice)) or _testo(codice)}|{_protocollo_di(protocollo_testo)}|{verifica_file.nome_chiave(persona)}"
+
+
+def _indice(intestazioni: list, nome: str) -> int | None:
+    return intestazioni.index(nome) if nome in intestazioni else None
+
+
+def _meta_foglio(nome: str, foglio: dict) -> list[dict | None]:
+    """Chiave, impronta e bando di ogni riga del foglio; None per le righe di totale e per il riepilogo."""
+    h, righe = foglio["intestazioni"], foglio["righe"]
+    if nome == "Riepilogo" or not righe:
+        return [None] * len(righe)
+    meta: list[dict | None] = []
+    if "NOMINATIVI SCORRIMENTI" in h:  # scorrimenti: una conferma per persona
+        i_b, i_p, i_r, i_s = (_indice(h, x) for x in ("BANDO SU CUI SCORRERE", "NOMINATIVI SCORRIMENTI", "PROVVEDIMENTO RECLUTAMENTO", "STRUTTURA RICHIEDENTE"))
+        for r in righe:
+            if _testo(r[0]).upper().startswith("TOTALE") or not _testo(r[i_b]):
+                meta.append(None)
+                continue
+            meta.append({"chiave": chiave_scorrimento(r[i_b], r[i_r], r[i_p]), "numero_bando": norm_numero_bando(_testo(r[i_b])),
+                         "impronta": _impronta([v for j, v in enumerate(r) if j != i_s]), "prima": True, "sede": _testo(r[i_s]) or None})
+        return meta
+    i_b = _indice(h, "Codice bando")
+    if i_b is None:
+        return [None] * len(righe)
+    if nome in FOGLI_BANDI:  # bandi pubblicati: una conferma per riga
+        i_p = _indice(h, "Protocollo")
+        return [{"chiave": f"b|{_testo(r[i_b])}|{_protocollo_di(r[i_p]) if i_p is not None else ''}", "numero_bando": norm_numero_bando(_testo(r[i_b])),
+                 "impronta": _impronta(r), "prima": True} for r in righe]
+    i_p = _indice(h, "Numero Protocollo Graduatoria")  # graduatorie: una conferma per graduatoria, sulla prima riga del blocco
+    chiavi = [f"g|{norm_numero_bando(_testo(r[i_b])) or _testo(r[i_b])}|{_protocollo_di(r[i_p]) if i_p is not None else ''}" for r in righe]
+    blocchi: dict[str, list] = {}
+    for c, r in zip(chiavi, righe):
+        blocchi.setdefault(c, []).append(r)
+    viste = set()
+    for c, r in zip(chiavi, righe):
+        meta.append({"chiave": c, "numero_bando": norm_numero_bando(_testo(r[i_b])), "impronta": _impronta(blocchi[c]), "prima": c not in viste,
+                     "righe_blocco": len(blocchi[c])})
+        viste.add(c)
+    return meta
+
+
+def valide(conn, mese: str) -> dict[tuple, dict]:
+    """L'ultima conferma non annullata per (file, chiave)."""
+    esito = {}
+    for r in conn.execute("SELECT * FROM conferma_riga WHERE mese = ? AND annullata_il IS NULL ORDER BY id", (mese,)):
+        esito[(r["file"], r["chiave"])] = dict(r)
+    return esito
+
+
+def sedi_confermate(conn, mese: str) -> dict[str, dict]:
+    """Per chiave della riga di scorrimento, la sede scelta o scritta dal referente: vale nel file scaricato."""
+    return {k[1]: c for k, c in valide(conn, mese).items() if k[0] == "scorrimenti" and c["sede"] and c["sede_origine"] in ("lista", "mano")}
+
+
+def rdp_per_bando(conn) -> dict[str, list[dict]]:
+    """Gli RdP di ogni bando (tutti i codici): chi può confermare."""
+    esito: dict[str, list[dict]] = {}
+    for r in conn.execute("SELECT DISTINCT s.numero_bando, r.nome, r.cognome, lower(trim(r.email)) AS email FROM referente r "
+                          "JOIN scheda s ON s.id = r.scheda_id WHERE r.attivo = 1 AND s.fonte = 'sol' AND r.email IS NOT NULL ORDER BY r.cognome"):
+        persone = esito.setdefault(r["numero_bando"], [])
+        if r["email"] not in {p["email"] for p in persone}:
+            persone.append({"nome": f"{r['nome'] or ''} {r['cognome'] or ''}".strip() or r["email"], "email": r["email"]})
+    return esito
+
+
+def _file_compilati(conn, m: dict, fresco: bool) -> dict:
+    chiave = m["mese"]
+    salvato = _cache.get(chiave)
+    if not fresco and salvato and time.monotonic() - salvato[0] < DURATA_CACHE:
+        return json.loads(salvato[1])
+    dati = excel_compilati.file_del_mese(conn, m, excel_compilati.numeri_mobilita(conn, m), strutture.leggi_in_background)
+    _cache[chiave] = (time.monotonic(), json.dumps(dati, default=str))
+    return json.loads(_cache[chiave][1])
+
+
+def svuota_cache(mese: str | None = None) -> None:
+    if mese:
+        _cache.pop(mese, None)
+    else:
+        _cache.clear()
+
+
+def vista(conn, m: dict, emails: set[str] | None, fresco: bool = False) -> dict:
+    """I due file con lo stato delle conferme. `emails` None: l'ufficio (vede tutto, non conferma); altrimenti il referente,
+    che conferma le righe dei bandi di cui è RdP e vede i dati personali solo in quelle."""
+    dati = _file_compilati(conn, m, fresco)
+    confermate = valide(conn, m["mese"])
+    rdp = rdp_per_bando(conn)
+    miei = None if emails is None else {n for n, persone in rdp.items() if emails & {p["email"] for p in persone}}
+    conteggi = {"righe": 0, "confermate": 0, "mie": 0, "mie_confermate": 0}
+    for tipo in FILE:
+        for foglio in dati["file"][tipo]["fogli"]:
+            meta = _meta_foglio(foglio["nome"], foglio)
+            personali = [j for j, x in enumerate(foglio["intestazioni"]) if x in PERSONALI]
+            for j, (riga, x) in enumerate(zip(foglio["righe"], meta)):
+                if x is None:
+                    continue
+                c = confermate.get((tipo, x["chiave"]))
+                x["conferma"] = ({**{k: c[k] for k in ("nome", "quando", "sede", "sede_origine")}, "mia": bool(emails and c["email"] in emails)}
+                                 if c and c["impronta"] == x["impronta"] else None)
+                x["rdp"] = [p["nome"] for p in rdp.get(x["numero_bando"], [])]
+                x["mia"] = miei is not None and x["numero_bando"] in miei
+                if x["prima"]:
+                    conteggi["righe"] += 1
+                    conteggi["confermate"] += bool(x["conferma"])
+                    conteggi["mie"] += x["mia"]
+                    conteggi["mie_confermate"] += bool(x["mia"] and x["conferma"])
+                if miei is not None and not x["mia"]:  # fuori dai suoi bandi: niente dati personali
+                    for k in personali:
+                        if riga[k] not in (None, ""):
+                            riga[k] = "•••"
+            foglio["meta"] = meta
+    risposta = {"file": dati["file"], "conteggi_conferme": conteggi, "conteggi": dati["conteggi"]}
+    if emails is None:
+        risposta["controlli"] = dati["controlli"]
+    return risposta
+
+
+def _riga_della_chiave(conn, m: dict, tipo: str, chiave: str) -> dict | None:
+    for foglio in _file_compilati(conn, m, False)["file"][tipo]["fogli"]:
+        for x in _meta_foglio(foglio["nome"], foglio):
+            if x and x["chiave"] == chiave and x["prima"]:
+                return x
+    return None
+
+
+def nome_di(conn, email: str, utente: str | None = None) -> str:
+    r = conn.execute("SELECT nome, cognome FROM referente WHERE lower(trim(email)) = ? AND (nome IS NOT NULL OR cognome IS NOT NULL) LIMIT 1",
+                     (email,)).fetchone()
+    if r:
+        return f"{r['nome'] or ''} {r['cognome'] or ''}".strip()
+    return utenti.nome_leggibile(utente or email)
+
+
+def conferma(conn, m: dict, emails: set[str], dati: dict, utente: str | None = None) -> dict:
+    """Conferma una riga (e, sugli scorrimenti, la sede). Solo un RdP del bando, solo a monitoraggio aperto."""
+    if m["stato"] != "aperto":
+        raise PermissionError("Il monitoraggio è chiuso: le conferme non si possono più cambiare")
+    tipo, chiave = dati.get("file"), str(dati.get("chiave") or "")
+    if tipo not in FILE or not chiave:
+        raise ValueError("Riga non indicata")
+    x = _riga_della_chiave(conn, m, tipo, chiave)
+    if not x:
+        raise LookupError("La riga non c'è più nel file: ricarica la pagina")
+    persone = rdp_per_bando(conn).get(x["numero_bando"], [])
+    email = next((p["email"] for p in persone if p["email"] in emails), None)
+    if not email:
+        raise PermissionError("Puoi confermare solo le righe dei bandi di cui sei RdP")
+    sede, origine = None, None
+    if tipo == "scorrimenti":
+        origine = dati.get("sede_origine") or "pdf"
+        if origine not in ORIGINI_SEDE:
+            raise ValueError("Origine della sede non valida")
+        sede = " ".join(str(dati.get("sede") or "").split())[:300] if origine != "pdf" else x.get("sede")
+        if origine != "pdf" and not sede:
+            raise ValueError("Scegli o scrivi la sede di assegnazione")
+        if origine == "mano":  # scritta uguale a una della lista: si usa quella della lista
+            uguale = next((s for s in strutture.elenco(conn) if s.lower() == sede.lower()), None)
+            if uguale:
+                sede, origine = uguale, "lista"
+    conn.execute("INSERT INTO conferma_riga (mese, file, chiave, impronta, numero_bando, email, nome, quando, sede, sede_origine) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (m["mese"], tipo, chiave, x["impronta"], x["numero_bando"], email, nome_di(conn, email, utente), _adesso(), sede, origine))
+    if origine in ("lista", "mano"):
+        svuota_cache(m["mese"])  # la sede cambia il file
+    return {"ok": True}
+
+
+def annulla(conn, m: dict, emails: set[str], dati: dict) -> bool:
+    """Annulla la propria conferma della riga."""
+    if m["stato"] != "aperto":
+        raise PermissionError("Il monitoraggio è chiuso")
+    c = valide(conn, m["mese"]).get((dati.get("file"), str(dati.get("chiave") or "")))
+    if not c or c["email"] not in emails:
+        raise PermissionError("Puoi annullare solo una tua conferma")
+    conn.execute("UPDATE conferma_riga SET annullata_il = ? WHERE id = ?", (_adesso(), c["id"]))
+    if c["sede_origine"] in ("lista", "mano"):
+        svuota_cache(m["mese"])
+    return True
+
+
+def leggi_mese(conn, mese: str) -> dict | None:
+    return mensile.leggi(conn, mese) if mensile.mese_valido(mese) else None

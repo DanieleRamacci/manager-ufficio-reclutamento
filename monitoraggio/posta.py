@@ -173,6 +173,21 @@ def nuovo_message_id() -> str:
     return make_msgid(domain=mittente.split("@")[-1])
 
 
+def _nome_operatore() -> str | None:
+    """Chi ha il ruolo «supporto monitoraggio» invia con il proprio nome come mittente, dalla casella dell'ufficio
+    (richiesta dell'utente del 2026-12-14). Fuori da una richiesta web (attività pianificate) vale il nome delle impostazioni."""
+    try:
+        from flask import has_request_context
+        if not has_request_context():
+            return None
+        from . import utenti
+        if utenti.ruolo_corrente() != utenti.SUPPORTO:
+            return None
+        return utenti.nome_leggibile(utenti.corrente()) or None
+    except Exception:
+        return None
+
+
 def invia(destinatari: list[str], oggetto: str, corpo: str, sempre_reale: bool = False, modo: str | None = None,
           cc: list[str] | None = None, message_id: str | None = None, in_risposta_a: str | None = None) -> bool:
     """Invia l'email. Ritorna True se è andata in prova; solleva PostaErrore se non parte. `modo`: "prova" o "ufficiale";
@@ -187,17 +202,23 @@ def invia(destinatari: list[str], oggetto: str, corpo: str, sempre_reale: bool =
         raise PostaErrore("Indirizzi non validi: " + ", ".join(sbagliati))
     e = impostazioni_email()
     modo = "reale" if sempre_reale else modo or ("prova" if e["prova_attiva"] else "ufficiale")
+    # «diretto»: l'invio alle persone scelto con la spunta di un avviso automatico (richiesta del 2026-12-14), anche se
+    # la modalità di prova generale è attiva o le email ufficiali sono spente; la copia fissa vale come per le ufficiali.
+    diretto = modo == "diretto"
+    if diretto:
+        modo = "ufficiale"
     if modo == "prova" and not e["prova_attiva"]:
         raise PostaErrore("Le email di prova sono disattivate")
     if modo == "prova" and not e["indirizzo_prova"]:
         raise PostaErrore("Email di prova senza indirizzo: impostalo in Impostazioni")
-    if modo == "ufficiale" and not e["ufficiali_attive"]:
+    if modo == "ufficiale" and not e["ufficiali_attive"] and not diretto:
         raise PostaErrore("Le email ufficiali sono disattivate")
     prova = e["indirizzo_prova"] if modo == "prova" else None
     copia = copia_effettiva(destinatari, cc) if modo != "reale" else []
     oggetto = " ".join(oggetto.split())  # un a capo nell'intestazione farebbe fallire la costruzione dell'email
     messaggio = EmailMessage()
-    messaggio["From"] = formataddr((e["nome_mittente"], e["mittente"])) if e["nome_mittente"] else e["mittente"]
+    nome = (_nome_operatore() if modo != "reale" else None) or e["nome_mittente"]
+    messaggio["From"] = formataddr((nome, e["mittente"])) if nome else e["mittente"]
     messaggio["To"] = prova or ", ".join(destinatari)
     messaggio["Subject"] = f"[PROVA] {oggetto}" if prova else oggetto
     if os.environ.get("MAIL_REPLY_TO"):

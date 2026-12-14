@@ -2,19 +2,20 @@
 
 Partono da ciò che risulta nel monitoraggio del mese, dopo le scelte fatte a mano: gli atti esclusi non ci sono, e nemmeno
 quelli che nel file della segreteria (la fonte di riferimento) hanno la data di un altro mese o che su URP sono annullati.
-Negli scorrimenti i nominativi vengono dal file della segreteria; nelle graduatorie dall'estrazione di Selezioni Online.
+Negli scorrimenti i nominativi vengono dal file della segreteria e la struttura richiedente dal provvedimento su URP;
+nelle graduatorie i nominativi vengono dall'estrazione di Selezioni Online.
 Il file non ha evidenziazioni né note: quello che non torna è nei controlli, che si guardano nel monitoraggio prima di
 scaricare. I nominativi stanno solo nel file: mai nei log."""
 import copy
 import io
 import itertools
 import json
-from datetime import date
+from datetime import date, datetime
 
 import openpyxl
 from openpyxl.styles import Border, Font, PatternFill, Side
 
-from . import (atti, comunicazioni, estrazione_sol, excel_mese, mensile, punteggi, revisione, scorrimenti_compilato,
+from . import (atti, comunicazioni, estrazione_sol, excel_mese, mensile, punteggi, revisione, scorrimenti_compilato, strutture,
                verifica_file)
 from .normalizza import protocollo as norm_protocollo
 
@@ -208,19 +209,25 @@ def _controllo(r: dict, problemi: list[str]) -> dict:
             "problemi": list(dict.fromkeys(problemi))}
 
 
-def scorrimenti_del_mese(conn, m: dict) -> tuple[dict[str, list[list]], list[dict]]:
+def scorrimenti_del_mese(conn, m: dict, leggi=None) -> tuple[dict[str, list[list]], list[dict]]:
     """Le righe del file scorrimenti per foglio e i controlli da guardare nel monitoraggio prima di scaricarlo.
 
     Il file della segreteria fa fede anche per i nominativi (decisione dell'utente del 2026-12-14: a novembre 2026 era giusto in
     tutti i casi in cui Selezioni Online aveva persone in più o in meno): Selezioni Online serve solo per il confronto e per
-    scrivere il nome come su SOL quando è la stessa persona. Struttura richiedente, protocollo della richiesta e provvedimento DG
-    restano vuoti (decisione del 2026-12-14). Gli atti annullati su URP non ci sono."""
+    scrivere il nome come su SOL quando è la stessa persona. Protocollo della richiesta e provvedimento DG restano vuoti
+    (decisione del 2026-12-14); la struttura richiedente è quella di assegnazione letta dal provvedimento su URP (strutture.py,
+    decisione del 2026-12-14), vuota e segnalata se non si riconosce. Gli atti annullati su URP non ci sono.
+    `leggi(urls)`: chiamata con i provvedimenti non ancora letti (la pagina li fa leggere in un thread)."""
     righe, fuori = _righe_del_mese(conn, m)
     dal, al = mensile.periodo_dati(m)
     estratte = estrazione_sol.tutte(conn, m["mese"])
     sol = estrazione_sol.scorrimenti_sol(estratte) if estratte else {}
     seg_persone = verifica_file.persone_segreteria(conn, "scorrimento") or {}
     annullati = annullati_urp(conn)
+    pdf_di = strutture.provvedimenti(conn)
+    from . import conferme  # qui: conferme importa questo modulo
+    sedi_referenti = conferme.sedi_confermate(conn, m["mese"])
+    non_letti: list[str] = []
     per_foglio: dict[str, list[list]] = {}
     controlli: list[dict] = []
     usati_sol: set[str] = set()
@@ -268,8 +275,18 @@ def scorrimenti_del_mese(conn, m: dict) -> tuple[dict[str, list[list]], list[dic
             nome = "ALTRI PROFILI"
             problemi.append("profilo non riconosciuto: nel foglio «ALTRI PROFILI»")
         rec = f"{prot} del {_data_it(r.get('data'))}" if prot else None
+        urls = list(dict.fromkeys(u for pr in prot_tutti for u in pdf_di.get(norm_protocollo(pr), [])))
         for p in persone:
-            per_foglio.setdefault(nome, []).append([r.get("codice") or r.get("numero_bando"), 1, None, None, p, None, rec,
+            struttura, problema = strutture.della_persona(conn, urls, p)
+            scelta = sedi_referenti.get(conferme.chiave_scorrimento(r.get("codice") or r.get("numero_bando"), rec, p))
+            if scelta:  # sede scelta o scritta dal referente (spec 014): vale al posto di quella letta dal PDF
+                struttura, problema = scelta["sede"], None
+            if problema == "da_leggere":
+                non_letti += urls
+                problema = "struttura richiedente: provvedimento su URP ancora da leggere, riapri la pagina tra qualche minuto"
+            if problema:
+                problemi.append(problema)
+            per_foglio.setdefault(nome, []).append([r.get("codice") or r.get("numero_bando"), 1, struttura, None, p, None, rec,
                                                     TIPOLOGIE_EXCEL.get(tipo, tipo), _data(r.get("data"))])
         if problemi:
             controlli.append(_controllo(r, problemi))
@@ -282,11 +299,13 @@ def scorrimenti_del_mese(conn, m: dict) -> tuple[dict[str, list[list]], list[dic
         controlli.append({"codice": lista[0].get("codice_bando") or lista[0].get("numero_bando"), "protocollo": prot, "data": lista[0].get("data"),
                           "problemi": [f"su Selezioni Online {len(lista)} assunti da scorrimento con questo protocollo, ma l'atto non è nel "
                                        "monitoraggio del mese: non è nel file"]})
+    if non_letti and leggi:
+        leggi(non_letti)
     return per_foglio, controlli
 
 
-def excel_scorrimenti(conn, m: dict) -> bytes:
-    per_foglio, _ = scorrimenti_del_mese(conn, m)
+def excel_scorrimenti(conn, m: dict, leggi=None, dati=None) -> bytes:
+    per_foglio, _ = dati or scorrimenti_del_mese(conn, m, leggi)
     wb = openpyxl.load_workbook(io.BytesIO(excel_mese.excel_scorrimenti()))
     for nome in per_foglio:
         _foglio(wb, nome)
@@ -403,8 +422,8 @@ def graduatorie_del_mese(conn, m: dict, mobilita_numeri: set[str]) -> tuple[dict
     return fogli, gruppo_di, controlli
 
 
-def excel_graduatorie(conn, m: dict, mobilita_numeri: set[str]) -> bytes:
-    fogli, gruppo_di, _ = graduatorie_del_mese(conn, m, mobilita_numeri)
+def excel_graduatorie(conn, m: dict, mobilita_numeri: set[str], dati=None) -> bytes:
+    fogli, gruppo_di, _ = dati or graduatorie_del_mese(conn, m, mobilita_numeri)
     wb = openpyxl.load_workbook(excel_mese.MODELLI / excel_mese.MODELLO_GRADUATORIE)
     i_cognome = punteggi.INTESTAZIONI_EXCEL.index("Cognome") + 1
     for nome, lista in fogli.items():
@@ -432,3 +451,72 @@ def excel_graduatorie(conn, m: dict, mobilita_numeri: set[str]) -> bytes:
     _riepilogo(wb, f"RIEPILOGO GRADUATORIE E BANDI – {excel_mese.MESI[int(m['mese_dati'][5:7]) - 1]} {m['mese_dati'][:4]}",
                [(["Voce", "Numero", "Candidati"], voci), (["Graduatorie per profilo", "Concorsi", "Mobilità"], per_gruppo)])
     return _salva(wb)
+
+
+# ------------------------------------------------------------------ vista nel riepilogo e revisione
+
+def _valore_vista(v):
+    if isinstance(v, datetime):
+        return v.strftime("%d/%m/%Y")
+    if isinstance(v, date):
+        return v.strftime("%d/%m/%Y")
+    return v
+
+
+def tabelle(contenuto: bytes) -> dict:
+    """Il file Excel come tabelle da mostrare nella pagina, foglio per foglio, così come si scarica."""
+    wb = openpyxl.load_workbook(io.BytesIO(contenuto), data_only=True)
+    fogli = []
+    for ws in wb.worksheets:
+        righe = [[_valore_vista(v) for v in r] for r in ws.iter_rows(values_only=True)]
+        righe = [r for r in righe if any(v not in (None, "") for v in r)]
+        inizio = next((i for i, r in enumerate(righe) if sum(v not in (None, "") for v in r) >= 2), None)
+        if inizio is None:
+            fogli.append({"nome": ws.title, "intestazioni": [], "righe": [], "persone": 0})
+            continue
+        intestazioni, corpo = righe[inizio], righe[inizio + 1:]
+        larghezza = max((max((i for i, v in enumerate(r) if v not in (None, "")), default=0) for r in [intestazioni, *corpo]), default=0) + 1
+        corpo = [r[:larghezza] for r in corpo]
+        persone = sum(1 for r in corpo if not str(r[0] or "").upper().startswith("TOTALE"))
+        fogli.append({"nome": ws.title, "intestazioni": [v if v is not None else "" for v in intestazioni[:larghezza]], "righe": corpo, "persone": persone})
+    return {"fogli": fogli}
+
+
+def numeri_mobilita(conn, m: dict) -> set:
+    """I bandi che vanno nel foglio delle graduatorie di mobilità: mobilità e comandi del monitoraggio e quelli dell'export di mobilità."""
+    mob = estrazione_sol.caricata(conn, m["mese"], "mobilita")
+    return ({r.get("numero_bando") for r in comunicazioni.righe_mese(conn, m) if r.get("tipologia") in revisione.MOBILITA}
+            | {v["numero_bando"] for v in (mob["righe"] if mob else [])})
+
+
+def file_del_mese(conn, m: dict, mobilita_numeri: set[str], leggi=None) -> dict:
+    """Per la scheda «Riepilogo e revisione» (richiesta dell'utente del 2026-12-14): i numeri del mese, i due file compilati come
+    tabelle (gli stessi che si scaricano) e quello che non torna."""
+    sc = scorrimenti_del_mese(conn, m, leggi)
+    gr = graduatorie_del_mese(conn, m, mobilita_numeri)
+    per_foglio, fogli = sc[0], gr[0]
+    righe_sc = [r for lista in per_foglio.values() for r in lista]
+    subentri = [r for r in righe_sc if str(r[7] or "").lower().startswith("subentr")]
+    i_cognome = punteggi.INTESTAZIONI_EXCEL.index("Cognome")
+
+    def graduatorie_di(foglio):
+        return {b for _, b in fogli.get(foglio, []) if b is not None}
+
+    def candidati_di(foglio):
+        return sum(1 for v, _ in fogli.get(foglio, []) if v[i_cognome] not in (None, ""))
+    righe, _ = _righe_del_mese(conn, m)
+    annullati = annullati_urp(conn)
+    nel_mese = [r for r in righe if norm_protocollo(str(r.get("protocollo") or "")) not in annullati]
+    conteggi = {
+        "bandi": len(fogli.get("Bandi pubblicati", [])), "mobilita": len(fogli.get("Mobilità pubblicate", [])),
+        "graduatorie": len(graduatorie_di("Graduatorie pubblicate")), "candidati": candidati_di("Graduatorie pubblicate"),
+        "graduatorie_mobilita": len(graduatorie_di("Graduatorie mobilità")), "candidati_mobilita": candidati_di("Graduatorie mobilità"),
+        "scorrimenti": len({(r[0], r[6]) for r in righe_sc}), "persone_scorrimenti": len(righe_sc),
+        "subentri": len({(r[0], r[6]) for r in subentri}), "persone_subentri": len(subentri),
+        "rettifiche": sum(1 for r in nel_mese if r["atto"] == "rettifica"), "deserti": sum(1 for r in nel_mese if r["atto"] == "deserto"),
+        "revocati": sum(1 for r in nel_mese if r["atto"] == "revocato"),
+        "da_controllare": len(sc[1]) + len(gr[2]),
+    }
+    return {"conteggi": conteggi, "controlli": {"scorrimenti": sc[1], "graduatorie": gr[2]},
+            "file": {"scorrimenti": {"nome": excel_mese.nome_scorrimenti(m["mese_dati"]), **tabelle(excel_scorrimenti(conn, m, dati=sc))},
+                     "graduatorie": {"nome": excel_mese.nome_graduatorie(m["mese_dati"]), **tabelle(excel_graduatorie(conn, m, mobilita_numeri, dati=gr))}}}

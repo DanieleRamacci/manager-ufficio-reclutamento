@@ -46,11 +46,12 @@ if (!document.querySelector('script[src="/pwa.js"]')) { const s = document.creat
     const barra = document.createElement("div");
     barra.className = "mm-barra";
     barra.setAttribute("role", "navigation");
-    const amministratore = info.ruolo === "amministratore";
-    const principali = amministratore ? PRINCIPALI
+    // il supporto monitoraggio ha le stesse pagine dell'amministratore, tranne le impostazioni (richiesta del 2026-12-14)
+    const amministratore = info.ruolo === "amministratore", operatore = amministratore || info.ruolo === "supporto";
+    const principali = operatore ? PRINCIPALI
       : info.ruolo === "segreteria" ? [...CONSULTAZIONE, { titolo: "File segreteria", url: "/monitoraggio/segreteria" }] : CONSULTAZIONE;
     const url = new Set(PRINCIPALI.map(v => v.url));
-    const altre = amministratore ? info.gruppi.flatMap(g => g.voci).filter(v => v.disponibile && !url.has(v.url) && !v.url.startsWith("/monitoraggio/segreteria")) : [];
+    const altre = operatore ? info.gruppi.flatMap(g => g.voci).filter(v => v.disponibile && !url.has(v.url) && !v.url.startsWith("/monitoraggio/segreteria")) : [];
     const corrente = altre.some(v => v.url === percorso);
     barra.innerHTML = `<a class="mm-titolo" href="${principali[0].url}">Ufficio reclutamento</a>` +
       principali.filter(v => !v.soloAdmin || amministratore).map(v =>

@@ -105,12 +105,34 @@
     const POSTA = () => stato.m.posta;
 
     async function dettaglio() {
-      const [m, atti] = await Promise.all([chiama(`/api/monitoraggi/${meseScelto}${stato.ver ? `?versione=${stato.ver}` : ""}`), chiama(`/api/monitoraggi/${meseScelto}/atti`)]);
-      stato.m = m; stato.atti = atti;
+      const [m, atti, anom] = await Promise.all([chiama(`/api/monitoraggi/${meseScelto}${stato.ver ? `?versione=${stato.ver}` : ""}`), chiama(`/api/monitoraggi/${meseScelto}/atti`),
+        chiama(`/api/segreteria/anomalie?mese=${meseScelto}`).catch(() => ({ anomalie: [] }))]);
+      stato.m = m; stato.atti = atti; stato.anomalie = anom.anomalie;
       disegna();
       statoCandidati(true);
     }
+    // Dopo un aggiornamento la pagina resta com'era: stessa scheda, stessa posizione, stessi riquadri aperti (richiesta del
+    // 2026-12-14). Si fotografa la vista prima di ridisegnare e la si rimette a ogni cambiamento del contenuto, anche quando la
+    // scheda arriva dopo (riepilogo, comunicazioni…), per qualche secondo o finché la persona non scorre.
+    function fotografaVista() {
+      const corpo = $("corpo-scheda");
+      if (!corpo || stato.schedaMostrata !== stato.scheda) return null;
+      clearTimeout(stato.fineVista);
+      stato.fineVista = setTimeout(() => { stato.vista = null; const c = $("corpo-scheda"); if (c) c.style.minHeight = ""; }, 5000);
+      return { y: window.scrollY, h: corpo.offsetHeight, aperti: [...document.querySelectorAll("#contenuto details[open] > summary")].map(x => x.textContent.trim()) };
+    }
+    function ripristinaVista() {
+      const v = stato.vista;
+      if (!v) return;
+      const c = $("corpo-scheda");
+      if (c && v.h && !c.style.minHeight) c.style.minHeight = `${v.h}px`;
+      document.querySelectorAll("#contenuto details > summary").forEach(x => { if (v.aperti.includes(x.textContent.trim())) x.parentElement.open = true; });
+      if (v.y !== null && Math.abs(window.scrollY - v.y) > 2) window.scrollTo(0, v.y);
+    }
+    new MutationObserver(ripristinaVista).observe($("contenuto"), { childList: true, subtree: true });
+    for (const evento of ["wheel", "touchmove", "keydown", "mousedown"]) window.addEventListener(evento, () => { if (stato.vista) stato.vista = { ...stato.vista, y: null, aperti: [] }; }, { passive: true });
     function disegna() {
+      stato.vista = fotografaVista();
       const m = stato.m, c = stato.atti.conteggi, chiuso = m.stato === "chiuso";
       const R = stato.atti.righe.filter(r => !r.escluso), nEsclusi = stato.atti.righe.length - R.length;
       const conta = (f) => R.filter(f).length, contaD = (f) => R.filter(r => f(r) && r.con_difformita).length;
@@ -125,6 +147,7 @@
         ...(conta(r => !App.ATTI_CON_SCHEDA.includes(r.atto)) ? [["altro", "Altri atti", conta(r => !App.ATTI_CON_SCHEDA.includes(r.atto)), contaD(r => !App.ATTI_CON_SCHEDA.includes(r.atto))]] : []),
         ...(nEsclusi ? [["esclusi", "Esclusi", nEsclusi, 0]] : []), ["correzioni", "Correzioni", null, 0], ["comunicazioni", "Comunicazioni", null, 0],
         ...(m.segnalazioni.totali || m.posta.portale_referenti ? [["segnalazioni", "Segnalazioni", m.segnalazioni.totali, m.segnalazioni.aperte]] : []),
+        ["anomalie", "Anomalie", stato.anomalie.length, stato.anomalie.filter(a => a.stato === "aperta").length],
         ["errori", "Errori di lettura", null, 0], ["riepilogo", "Riepilogo e revisione", null, 0], ["preparazione", "File ed email", null, 0], ["versioni", chiuso ? "Dati salvati" : "Versioni", m.fotografia.versioni.length, 0]];
       $("contenuto").innerHTML = `
         <div class="small"><a href="/monitoraggio/mensili">← Monitoraggi</a> <span class="muted">/ <span class="mono">${esc(m.id)}</span></span></div>
@@ -149,6 +172,8 @@
       document.querySelectorAll("[data-scheda]").forEach(b => b.onclick = () => { stato.scheda = b.dataset.scheda; disegna(); });
       collegaIntestazione();
       disegnaScheda();
+      stato.schedaMostrata = stato.scheda;
+      ripristinaVista();
     }
     function collegaIntestazione() {
       const m = stato.m;
@@ -172,6 +197,7 @@
       if (s === "errori") return schedaErrori().catch(err => toast(err.message));
       if (s === "preparazione") return schedaPreparazione();
       if (s === "riepilogo") return schedaRiepilogo();
+      if (s === "anomalie") return schedaAnomalie();
       schedaVersioni();
     }
 
@@ -248,9 +274,9 @@
       const segno = d ? `<div style="margin-top:4px"><span class="pillola p-ok" title="${esc((d.cosa || []).map(c => stato.coseErrore?.[c] || c).join(" · "))}${d.nota ? " — " + esc(d.nota) : ""}">dati corretti: errore di lettura</span> <span class="muted small">${esc(d.utente || "")} il ${ora(d.quando)}</span></div>` : "";
       const e = r.escluso, chiuso = stato.m.stato === "chiuso";
       const escluso = e ? `<div style="margin-top:4px"><span class="pillola p-na" title="${esc(e.nota || "")}">${esc(e.testo_motivo)}</span> <span class="muted small">scartato volontariamente da ${esc(e.utente || "—")} il ${ora(e.quando)}</span>${e.nota ? `<div class="small">${esc(e.nota)}</div>` : ""}${chiuso ? "" : ` <button type="button" class="piccolo solo-admin" data-reinserisci="${e.id}">Reinserisci</button>`}</div>` : "";
-      const dd = r.dubbio_data, dubbio = dd && !e ? `<div style="margin-top:4px"><span class="pillola p-warn" title="Il file della segreteria è la fonte di riferimento">dubbio: nel file della segreteria è a ${esc(dd.mese_segreteria)}</span> <span class="muted small">${dd.file_da_correggere ? "il protocollo dà ragione alle altre fonti: da correggere il file della segreteria" : "conta nel monitoraggio di " + esc(dd.mese_segreteria)}</span>${chiuso ? "" : ` <button type="button" class="piccolo solo-admin" data-escludi="${i}" title="Scarta l'atto da questo monitoraggio come «cambio di data»: vale la data del file della segreteria">Vale il file della segreteria: scarta da questo mese</button>`}</div>`
+      const dd = r.dubbio_data, dubbio = dd && !e ? `<div style="margin-top:4px"><span class="pillola p-warn" title="Il file della segreteria è la fonte di riferimento">dubbio: nel file della segreteria è a ${esc(dd.mese_segreteria)}</span> <span class="muted small">${dd.file_da_correggere ? "il protocollo dà ragione alle altre fonti: da correggere il file della segreteria" : "conta nel monitoraggio di " + esc(dd.mese_segreteria) + " e non è nei file di questo mese"}. Si aggiorna da solo alla prossima verifica, quando cambia il file della segreteria.</span></div>`
         : r.data_file_da_correggere && !e ? `<div style="margin-top:4px"><span class="pillola p-warn">file della segreteria da correggere: la data non è quella del protocollo</span></div>` : "";
-      return `${escluso}${dubbio}${segno}${chiuso || e ? "" : `<div class="solo-admin riga" style="margin-top:5px"><button type="button" class="piccolo" data-errore-lettura="${i}" title="I dati sulle fonti sono giusti ma il software non li ha letti bene: segnalo cosa">Errore di lettura…</button><button type="button" class="piccolo" data-escludi="${i}" title="Togli quest'atto da questo monitoraggio (es. documento ritirato e registrato con un altro mese)">Escludi dal monitoraggio…</button></div>`}`;
+      return `${escluso}${dubbio}${segno}${chiuso || e ? "" : `<div class="solo-admin riga" style="margin-top:5px"><button type="button" class="piccolo" data-errore-lettura="${i}" title="I dati sulle fonti sono giusti ma il software non li ha letti bene: segnalo cosa">Errore di lettura…</button></div>`}`;
     }
     async function finestraErrore(r) {
       const meta = await chiama("/api/errori-lettura?stato=aperto");
@@ -278,23 +304,6 @@
           await chiama("/api/errori-lettura", corpoJson("POST", { ...dati, cosa: valori("cosa"), fonti: valori("fonti"), atto_corretto: o.querySelector("#el-atto").value,
             url: o.querySelector("#el-url").value, nota: o.querySelector("#el-nota").value }));
           chiudiFinestra(); toast("Errore di lettura segnalato"); await dettaglio();
-        } catch (err) { toast(err.message); }
-      };
-    }
-    // Atti tolti a mano dal monitoraggio (richiesta del 2026-12-11)
-    function finestraEscludi(r) {
-      const o = apriFinestra(`<header><b>Escludi dal monitoraggio · ${esc(r.codice || r.numero_bando)} · ${esc(ATTI[r.atto] || r.atto)}${r.protocollo ? ` · prot. ${esc(r.protocollo)}` : ""}</b></header><div class="corpo">
-        <p class="small muted" style="margin-top:0">L'atto resta visibile nella scheda «Esclusi», segnato come scartato da te, ma non conta più in questo monitoraggio: niente difformità, email, verifica dei file e totali. Si può reinserire.</p>
-        <label class="spunta" style="display:flex;gap:6px;margin:4px 0"><input type="radio" name="es-motivo" value="cambio_data" checked> Non considerare: <b>cambio di data</b> (es. documento ritirato e registrato con un altro mese)</label>
-        <label class="spunta" style="display:flex;gap:6px;margin:4px 0"><input type="radio" name="es-motivo" value="altro"> Non considerare: <b>altro motivo</b></label>
-        <label style="display:block;margin-top:6px">Nota <span class="muted small">(obbligatoria per «altro motivo»)</span><textarea id="es-nota" rows="3" style="width:100%" maxlength="500">${r.dubbio_data ? esc(`Vale il dato del file della segreteria: data ${dataIt(r.dubbio_data.data_segreteria)}, monitoraggio di ${r.dubbio_data.mese_segreteria}`) : ""}</textarea></label>
-        </div><footer><button type="button" id="es-no">Annulla</button><button class="primario" type="button" id="es-si">Escludi</button></footer>`);
-      o.querySelector("#es-no").onclick = chiudiFinestra;
-      o.querySelector("#es-si").onclick = async () => {
-        try {
-          await chiama(`/api/monitoraggi/${stato.m.mese}/esclusioni`, corpoJson("POST", { numero_bando: r.numero_bando, codice: r.codice, atto: r.atto, protocollo: r.protocollo,
-            data: r.data, motivo: o.querySelector("input[name=es-motivo]:checked").value, nota: o.querySelector("#es-nota").value }));
-          chiudiFinestra(); toast("Atto escluso dal monitoraggio"); await dettaglio();
         } catch (err) { toast(err.message); }
       };
     }
@@ -373,8 +382,8 @@
         ${daInviare.length && m.stato !== "chiuso" ? `<div class="banda solo-admin"><span><b>${daInviare.length}</b> bandi con difformità ancora da comunicare</span>
           <button class="primario" type="button" id="invia-tutti">Invia tutti dalla casella dell'ufficio…</button></div>` : ""}
         <section style="padding:0"><div class="scroll"><table style="min-width:1250px"><thead><tr><th>Data</th><th>Bando</th><th>Tipologia</th><th>N. gest.</th><th>Atto</th><th>Prot.</th><th>SOL</th><th>URP</th><th>Segreteria</th><th>Difformità rilevate</th><th>RdP</th><th>Comunicazione</th></tr></thead><tbody id="righe-atti">
-        ${righe.map(r => `<tr class="${r.con_difformita ? "difforme" : r.comunicazione.stato === "in_attesa" ? "" : "in-regola"}"><td style="white-space:nowrap">${esc(dataIt(r.data))}</td>
-          <td style="min-width:170px"><b>${esc(r.codice || r.numero_bando)}</b>${r.sede_da_abbinare ? ` <span class="pillola p-warn" title="Non si riesce a capire con certezza a quale sotto-bando si riferisce quest'atto: i punteggi di una singola sede non vengono attribuiti alla riga">sede da abbinare</span>` : ""}<div class="muted2 small" style="max-width:240px">${esc(r.titolo_bando)}</div>${r.coordinatore ? `<div class="small" title="Coordina il profilo ${esc(r.coordinatore.profilo)}">Coordinatore: ${esc(r.coordinatore.email)}</div>` : ""}</td><td>${chipTipologia(r.tipologia)}</td><td class="mono small">${esc(r.n_gestione)}</td>
+        ${righe.map((r, i) => `<tr class="${r.con_difformita ? "difforme" : r.comunicazione.stato === "in_attesa" ? "" : "in-regola"}"><td style="white-space:nowrap">${esc(dataIt(r.data))}</td>
+          <td style="min-width:170px"><b>${esc(r.codice || r.numero_bando)}</b>${(stato.anomalie || []).some(a => a.stato === "aperta" && a.numero_bando === r.numero_bando) ? ` <span class="pillola p-ko" title="C'è un'anomalia aperta segnalata alla segreteria: vedi la scheda Anomalie">anomalia</span>` : ""}${r.sede_da_abbinare ? ` <span class="pillola p-warn" title="Non si riesce a capire con certezza a quale sotto-bando si riferisce quest'atto: i punteggi di una singola sede non vengono attribuiti alla riga">sede da abbinare</span>` : ""}<div class="muted2 small" style="max-width:240px">${esc(r.titolo_bando)}</div>${r.coordinatore ? `<div class="small" title="Coordina il profilo ${esc(r.coordinatore.profilo)}">Coordinatore: ${esc(r.coordinatore.email)}</div>` : ""}<div><button type="button" class="piccolo solo-admin" data-anomalia-riga="${i}" title="Segnala alla segreteria che in questo bando qualcosa non va">⚑ Anomalia</button></div></td><td>${chipTipologia(r.tipologia)}</td><td class="mono small">${esc(r.n_gestione)}</td>
           <td>${esc(ATTI[r.atto] || r.atto)}${r.sottotipo && r.sottotipo !== "non_specificato" ? ` <span class="chip t-altro">${esc(r.sottotipo)}</span>` : ""}${chipSubentro(r)}${r.persone ? `<div class="muted2 small">${r.persone} persone nel file segreteria</div>` : ""}${celleCandidati(r)}</td>
           <td class="mono small">${esc(r.protocollo)}</td>${cellaFonte(r, "sol")}${cellaFonte(r, "urp")}${cellaFonte(r, "segreteria")}
           <td style="min-width:240px">${r.sblocco_graduatoria ? `<div style="margin-bottom:4px"><span class="pillola p-warn" title="La graduatoria è su Selezioni Online ma il protocollo non è valorizzato: se il referente non riesce a premere il pulsante, va sbloccata">graduatoria da sbloccare</span></div>` : ""}${cellaRilievi(r) || (r.comunicazione.stato === "in_attesa" ? `<span class="muted2">Non ancora confrontabile</span>` : r.punteggi_da_verificare ? `<span class="muted2">Fonti in regola</span>` : `<span style="color:var(--ok)" class="small">Nessuna difformità</span>`)}${r.punteggi_da_verificare ? `<div class="etichetta small" style="margin-top:4px">Punteggi da verificare: V, I e protocolli non ancora controllati</div>` : ""}${cellaErrore(r)}</td>
@@ -387,8 +396,11 @@
       const corpo = $("corpo-scheda");
       collegaRdp(corpo); collegaCandidati(corpo, 12); mostraCandidati();
       corpo.querySelectorAll(".apri-messaggio").forEach(b => b.onclick = () => apriMessaggio(b.dataset.c));
+      corpo.querySelectorAll("[data-anomalia-riga]").forEach(b => b.onclick = () => {
+        const r = righe[Number(b.dataset.anomaliaRiga)];
+        App.segnalaAnomalia({ numero_bando: r.numero_bando, codice: r.codice || r.numero_bando, mese: m.mese, atto: r.atto, protocollo: r.protocollo }, () => ricaricaAnomalie());
+      });
       corpo.querySelectorAll("[data-verifica-atto]").forEach(b => b.onclick = () => verificaDaAtti(Number(b.dataset.verificaAtto)));
-      corpo.querySelectorAll("[data-escludi]").forEach(b => b.onclick = () => finestraEscludi(stato.atti.righe[Number(b.dataset.escludi)]));
       corpo.querySelectorAll("[data-reinserisci]").forEach(b => b.onclick = async () => {
         if (!confirm("Reinserire l'atto nel monitoraggio? Torna a contare: difformità, email e verifica dei file.")) return;
         try { await chiama(`/api/monitoraggi/${m.mese}/esclusioni/${b.dataset.reinserisci}`, { method: "DELETE" }); toast("Atto reinserito"); await dettaglio(); } catch (err) { toast(err.message); }
@@ -600,6 +612,22 @@
     }
 
     // --- comunicazioni del monitoraggio
+    // anomalie segnalate alla segreteria sui bandi del mese (richiesta del 2026-12-14): le vede anche la segreteria nella sua pagina
+    async function ricaricaAnomalie() {
+      stato.anomalie = (await chiama(`/api/segreteria/anomalie?mese=${stato.m.mese}`)).anomalie;
+      disegna();
+    }
+    function schedaAnomalie() {
+      const m = stato.m;
+      $("corpo-scheda").innerHTML = `<section><div class="tra"><p class="muted small" style="margin:0">Quello che non va in un bando, segnalato alla segreteria con una nota: la segreteria lo vede nella sua pagina e lo segna come risolto. Qui ci sono quelle del mese e quelle ancora aperte sui suoi bandi. Per segnalarne una usa «Segnala anomalia» sulla riga dell'atto o qui.</p>
+        <button type="button" id="nuova-anomalia">Segnala anomalia…</button></div>
+        <div style="margin-top:10px">${App.tabellaAnomalie(stato.anomalie, (a) => `/monitoraggio/mensili/${encodeURIComponent(m.mese)}?scheda=tutti&cerca=${encodeURIComponent(a.codice || a.numero_bando)}`)}</div></section>`;
+      App.collegaAnomalie($("corpo-scheda"), () => ricaricaAnomalie().catch(err => toast(err.message)));
+      $("nuova-anomalia").onclick = () => {
+        const bando = prompt("Bando (es. 367.500 o il codice completo):", "");
+        if (bando && bando.trim()) App.segnalaAnomalia({ numero_bando: bando.trim(), codice: bando.trim(), mese: m.mese }, () => ricaricaAnomalie());
+      };
+    }
     async function schedaSegnalazioni() {
       const m = stato.m, chiuso = m.stato === "chiuso";
       $("corpo-scheda").innerHTML = `<section><p class="muted">Caricamento…</p></section>`;
@@ -664,53 +692,77 @@
     }
 
     // --- riepilogo e revisione (spec 011): i due file del mese, i totali, ciò che non torna, la revisione
-    const NOMI_FILE = { scorrimenti: "File scorrimenti", graduatorie: "Estrazione graduatorie da Selezioni Online" };
     async function schedaRiepilogo() {
+      // Riepilogo e revisione ripulito (richiesta dell'utente del 2026-12-14): in alto i numeri del mese, poi quello che non torna,
+      // poi i due file che si inviano mostrati come tabelle (gli stessi che si scaricano), la revisione; le verifiche dei file caricati in fondo.
       const m = stato.m, chiuso = m.stato === "chiuso";
-      $("corpo-scheda").innerHTML = `<section><p class="muted">Caricamento…</p></section>`;
-      let r;
-      try { r = await chiama(`/api/monitoraggi/${m.mese}/riepilogo`); } catch (err) { $("corpo-scheda").innerHTML = `<section><div class="errore">${esc(err.message)}</div></section>`; return; }
+      if (!stato.vista) stato.vista = fotografaVista();  // ricaricato dopo un'azione: resta dov'era
+      if (!stato.vista) $("corpo-scheda").innerHTML = `<section><p class="muted">Caricamento del riepilogo e dei file compilati…</p></section>`;
+      let r, v;
+      try { [r, v] = await Promise.all([chiama(`/api/monitoraggi/${m.mese}/riepilogo`), chiama(`/api/monitoraggi/${m.mese}/file-compilati`)]); }
+      catch (err) { $("corpo-scheda").innerHTML = `<section><div class="errore">${esc(err.message)}</div></section>`; return; }
+      const k = v.conteggi, nc = v.controlli.scorrimenti.length + v.controlli.graduatorie.length;
+      const tessera = (n, testo, sotto = "", classe = "") => `<div><b class="${classe}">${n}</b><span>${testo}${sotto ? `<br>${sotto}` : ""}</span></div>`;
       const info = (c) => c ? `<div class="muted small">«${esc(c.nome_file)}» caricato da ${esc(c.caricato_da || "")} il ${ora(c.caricato_il)}</div>` : "";
       const esito = (f) => !f.caricato ? `<span class="pillola p-na">non caricato</span>` : f.allineato ? `<span class="pillola p-ok">allineato</span>` : `<span class="pillola p-ko">${f.da_verificare} da verificare</span>`;
       const mancanti = (f) => (f.mancanti || []).map(g => `<div class="etichetta" style="margin-top:4px">manca del tutto il gruppo ${esc(g.gruppo)} (${esc(g.nome)}): ${g.scorrimenti ?? g.graduatorie} atti</div>`).join("");
       const modulo = (url, accetta, nome) => chiuso ? "" : `<form class="riga carica-file" data-url="${url}" style="align-items:center;margin-top:6px"><input type="file" accept="${accetta}" required aria-label="${nome}"><button type="submit">Carica e verifica</button></form>`;
       const g = r.file.graduatorie, s = r.file.scorrimenti, cg = g.caricati || {};
-      const schede = `<div class="scelta"><b>Graduatorie da Selezioni Online</b><div style="margin:6px 0">${esito(g)}${g.fuori_periodo ? ` <span class="muted small">· ${g.fuori_periodo} graduatorie di altri mesi non considerate</span>` : ""}</div>${mancanti(g)}
-          <div class="small" style="margin-top:8px"><b>Concorsi</b> (export «Punteggi»)</div>${info(cg.concorsi) || `<div class="muted small">non caricata</div>`}${modulo(`/api/monitoraggi/${m.mese}/estrazione-graduatorie`, ".xls,.xlsx", "Estrazione graduatorie dei concorsi")}
-          <div class="small" style="margin-top:8px"><b>Mobilità</b> (export «Punteggi» delle mobilità)</div>${info(cg.mobilita) || `<div class="muted small">non caricata</div>`}${modulo(`/api/monitoraggi/${m.mese}/estrazione-graduatorie?tipo=mobilita`, ".xls,.xlsx", "Estrazione graduatorie di mobilità")}</div>
-        <div class="scelta"><b>File scorrimenti</b> (modello compilato)<div style="margin:6px 0">${esito(s)}</div>${mancanti(s)}${info(s.caricato)}${modulo(`/api/monitoraggi/${m.mese}/scorrimenti-compilato`, ".xlsx", "File scorrimenti compilato")}</div>`;
-      // ogni riga: rossa se manca, arancione se è solo nel file; «Chiedi verifica» agli RdP del bando
       const richieste = [];
       const { sezioneScorrimenti, sezioneGraduatorie, minori } = App.sezioniVerifica(r, (x, file) => {
         if (!x.chiave || chiuso || x.stato === "ok") return "";
         richieste.push({ file, chiave: x.chiave });
-        return `<button type="button" class="piccolo solo-admin" data-chiedi="${richieste.length - 1}">Chiedi verifica</button>`;
+        return `<button type="button" class="piccolo" data-chiedi="${richieste.length - 1}">Chiedi verifica</button>`;
       });
       const rev = r.revisione.il;
+      stato.fileVista = stato.fileVista || "scorrimenti";
+      const scarica = { scorrimenti: `/api/monitoraggi/${m.mese}/excel/scorrimenti-compilato`, graduatorie: `/api/monitoraggi/${m.mese}/excel/graduatorie-compilato` };
       $("corpo-scheda").innerHTML = `
-        <section><h2>File del mese</h2><p class="muted small">Carica le estrazioni delle graduatorie da Selezioni Online (export «Punteggi», .xls: concorsi e mobilità) e il file scorrimenti compilato. Il controllo parte da ciò che risulta nel monitoraggio (file della segreteria, URP, Selezioni Online): ogni graduatoria e ogni scorrimento deve esserci, anche quando manca un intero foglio o gruppo di concorsi. I nomi veri sono quelli di Selezioni Online. I nominativi si vedono solo qui.</p>
-          <div class="griglia2">${schede}</div></section>
-        <section><h2>Totali del monitoraggio</h2><p class="muted small">Per ogni voce: quanti atti risultano nel monitoraggio e quanti ce ne sono nei file caricati; tra parentesi le persone. È la tabella che vedono coordinatori e persone dell'ufficio.</p>
-          ${App.tabellaTotali(r.totali, (codice) => `/monitoraggio/mensili/${encodeURIComponent(m.mese)}?scheda=tutti&cerca=${encodeURIComponent(codice)}`)}</section>
-        <section><h2>Scorrimenti</h2><p class="muted small">Divisi per tipologia. In rosso quelli che risultano a noi e mancano nel file scorrimenti; in arancione quelli che ci sono solo nel file.</p>${s.caricato ? sezioneScorrimenti : `<p class="muted small">Carica il file scorrimenti compilato.</p>`}</section>
-        <section><h2>Graduatorie</h2><p class="muted small">In rosso quelle che risultano a noi (file della segreteria, URP, Selezioni Online) e mancano nell'estrazione da Selezioni Online; in arancione quelle dell'estrazione che non sono nel monitoraggio.</p>${g.caricato ? sezioneGraduatorie : `<p class="muted small">Carica l'estrazione delle graduatorie da Selezioni Online.</p>`}${minori}</section>
-        <section class="solo-admin"><h2>File compilati dal software</h2>
-          <div class="riga"><a class="pulsante primario" id="scarica-scorrimenti-compilato" href="/api/monitoraggi/${m.mese}/excel/scorrimenti-compilato">Scorrimenti compilato</a><a class="pulsante primario" id="scarica-graduatorie-compilato" href="/api/monitoraggi/${m.mese}/excel/graduatorie-compilato">Graduatorie e bandi compilato</a></div>
-          <p class="muted small">Pronti da inviare, con quello che risulta nel monitoraggio: senza gli atti esclusi, senza quelli che nel file della segreteria hanno la data di un altro mese e senza quelli annullati su URP. Negli scorrimenti i nominativi e la tipologia vengono dal file della segreteria (scritti come su Selezioni Online quando è la stessa persona), una riga per persona e il totale dopo ogni bando; un foglio per profilo e livello (CTER 6, COLL.AMM 7, FUNZ 5, OTP 8, OP.AMM 8, DT 1, PT 2, TEC 3, DR 1, PR 2, RIC 3, e uno nuovo se un profilo non ce l'ha); struttura richiedente, protocollo della richiesta e provvedimento DG restano vuoti. Nelle graduatorie i candidati dell'estrazione di Selezioni Online, in ordine di graduatoria. In testa a ogni file il foglio «Riepilogo». I file non hanno evidenziazioni né note: quello che non torna è qui sotto e si sistema nel monitoraggio prima di scaricare.</p>
-          <div id="controlli-file"><p class="muted small">Controlli in caricamento…</p></div></section>
-        <section><h2>I file che verranno mandati</h2>
-          <div class="riga">${[["graduatorie", "File graduatorie (dall'estrazione)"], ["scorrimenti", "File scorrimenti caricato"]].map(([k, t]) => r.file[k].caricato
-            ? `<span><button type="button" data-vedi="${k}">Vedi ${t.toLowerCase()}</button> <a class="pulsante primario" href="/api/monitoraggi/${m.mese}/file-mese/${k}">Scarica</a></span>`
-            : `<span class="muted small">${t}: non ancora caricato</span>`).join(" ")}</div>
-          <p class="muted small">Link su OneDrive: ${r.link.scorrimenti ? `<a href="${esc(r.link.scorrimenti)}" target="_blank" rel="noopener">scorrimenti ↗</a>` : "scorrimenti non impostato"} · ${r.link.graduatorie ? `<a href="${esc(r.link.graduatorie)}" target="_blank" rel="noopener">graduatorie ↗</a>` : "graduatorie non impostato"} (si impostano in «File ed email»; compaiono anche nell'area referenti).</p></section>
-        <section class="solo-admin"><h2>Revisione ${rev ? `<span class="pillola p-blu">in revisione dal ${ora(rev)}</span>` : ""}</h2>
-          <p class="muted small">Si può mandare in revisione anche se non tutto è allineato: coordinatori e persone dell'ufficio ricevono questo testo, il link alla pagina del monitoraggio e la tabella dei totali (senza nominativi). Il monitoraggio resta modificabile e si chiude come sempre.</p>
+        <section><h2>Riepilogo del mese</h2>
+          <div class="kpi">${tessera(k.bandi, "Bandi pubblicati", k.mobilita ? `+ ${k.mobilita} mobilità` : "")}
+            ${tessera(k.graduatorie, "Graduatorie", `${k.candidati} candidati${k.graduatorie_mobilita ? ` · ${k.graduatorie_mobilita} di mobilità (${k.candidati_mobilita})` : ""}`)}
+            ${tessera(k.scorrimenti, "Scorrimenti", `${k.persone_scorrimenti} persone assunte`)}
+            ${tessera(k.subentri, "di cui subentri", `${k.persone_subentri} persone`)}
+            ${tessera(k.rettifiche, "Rettifiche di graduatoria")}${tessera(k.deserti, "Concorsi deserti")}${k.revocati ? tessera(k.revocati, "Bandi revocati") : ""}
+            ${tessera(nc, "Da controllare", "prima di scaricare", nc ? "rosso" : "verde")}</div>
+          <p class="muted small" style="margin:8px 0 0">Contati sui file che si inviano: senza gli atti esclusi, quelli di un altro mese nel file della segreteria e quelli annullati su URP.</p></section>
+        <section><h2>Da controllare prima di scaricare ${nc ? `<span class="pillola p-warn">${nc}</span>` : `<span class="pillola p-ok">nessun problema</span>`}</h2>
+          <div id="controlli-file"></div></section>
+        <section><div class="tra"><h2 style="margin:0">File da inviare</h2>
+            <div class="riga"><a class="pulsante primario" id="scarica-scorrimenti-compilato" href="${scarica.scorrimenti}">Scarica scorrimenti</a><a class="pulsante primario" id="scarica-graduatorie-compilato" href="${scarica.graduatorie}">Scarica graduatorie e bandi</a></div></div>
+          <p class="muted small">Compilati dal software con quello che risulta nel monitoraggio, senza evidenziazioni né note: qui sotto si vedono come si scaricano, foglio per foglio.
+            Colonna «Conferma»: chi tra gli RdP del bando ha confermato la riga dalla pagina dei referenti${v.conteggi_conferme ? ` (<b>${v.conteggi_conferme.confermate} righe confermate su ${v.conteggi_conferme.righe}</b>)` : ""}; «sede cambiata» se ha scelto un'altra sede di assegnazione, che va nel file al posto di quella letta dal provvedimento.</p>
+          <div class="schede" role="tablist" style="margin:8px 0">${[["scorrimenti", `Scorrimenti (${k.persone_scorrimenti})`], ["graduatorie", `Graduatorie e bandi (${k.graduatorie + k.graduatorie_mobilita} graduatorie, ${k.bandi + k.mobilita} bandi)`]].map(([x, t]) =>
+            `<button type="button" role="tab" data-file-vista="${x}" aria-selected="${stato.fileVista === x}">${t}</button>`).join("")}</div>
+          <div class="small muted" id="nome-file-vista"></div><div id="vista-file"></div></section>
+        <section><h2>Revisione ${rev ? `<span class="pillola p-blu">in revisione dal ${ora(rev)}</span>` : ""}</h2>
+          <p class="muted small">Coordinatori e persone dell'ufficio ricevono questo testo, il link alla pagina del monitoraggio e la tabella dei totali (senza nominativi). Il monitoraggio resta modificabile e si chiude come sempre.</p>
           <textarea id="testo-revisione" style="min-height:110px"${chiuso ? " disabled" : ""}>${esc(r.testo)}</textarea>
           <div class="riga" style="margin-top:8px;align-items:center"><button type="button" id="salva-testo-revisione"${chiuso ? " disabled" : ""}>Salva il testo</button>
             <button type="button" id="copia-testo-revisione">Copia il testo</button>
             ${m.posta.prova_attiva ? `<button type="button" class="prova" id="prova-revisione"${chiuso ? " disabled" : ""}>Invia prova a ${esc(m.posta.indirizzo_prova || "")}</button>` : ""}
             ${m.posta.ufficiali_attive ? `<button class="primario" type="button" id="manda-revisione"${chiuso ? " disabled" : ""}>${rev ? "Rimanda in revisione" : "Manda in revisione"} (invio reale)</button>`
-              : `<a class="small" href="/monitoraggio/impostazioni#email">Email ufficiali disattivate · impostazioni</a>`}</div></section>`;
+              : `<span class="small muted">Email ufficiali disattivate</span>`}</div></section>
+        <section><h2>Estrazione delle graduatorie da Selezioni Online</h2>
+          <p class="muted small">Serve al file delle graduatorie: i candidati vengono da qui (export «Punteggi», .xls). ${esito(g)}${g.fuori_periodo ? ` · ${g.fuori_periodo} graduatorie di altri mesi non considerate` : ""}</p>${mancanti(g)}
+          <div class="griglia2"><div><b class="small">Concorsi</b>${info(cg.concorsi) || `<div class="muted small">non caricata</div>`}${modulo(`/api/monitoraggi/${m.mese}/estrazione-graduatorie`, ".xls,.xlsx", "Estrazione graduatorie dei concorsi")}</div>
+            <div><b class="small">Mobilità</b>${info(cg.mobilita) || `<div class="muted small">non caricata</div>`}${modulo(`/api/monitoraggi/${m.mese}/estrazione-graduatorie?tipo=mobilita`, ".xls,.xlsx", "Estrazione graduatorie di mobilità")}</div></div></section>
+        <details class="sezione-dettagli"><summary><b>Verifiche dei file caricati e totali per voce</b> <span class="muted small">(facoltative: confronto con l'estrazione e con un file scorrimenti compilato a mano)</span></summary>
+          <section><h3>Totali del monitoraggio</h3><p class="muted small">Per ogni voce: quanti atti risultano nel monitoraggio e quanti nei file caricati; tra parentesi le persone.</p>
+            ${App.tabellaTotali(r.totali, (codice) => `/monitoraggio/mensili/${encodeURIComponent(m.mese)}?scheda=tutti&cerca=${encodeURIComponent(codice)}`)}</section>
+          <section><h3>Graduatorie dell'estrazione</h3><p class="muted small">In rosso quelle che risultano a noi e mancano nell'estrazione; in arancione quelle dell'estrazione che non sono nel monitoraggio.</p>${g.caricato ? sezioneGraduatorie : `<p class="muted small">Carica l'estrazione da Selezioni Online.</p>`}${minori}</section>
+          <section><h3>File scorrimenti compilato a mano</h3><p class="muted small">Solo se qualcuno lo compila ancora: si confronta con il monitoraggio. ${esito(s)}</p>${mancanti(s)}${info(s.caricato)}${modulo(`/api/monitoraggi/${m.mese}/scorrimenti-compilato`, ".xlsx", "File scorrimenti compilato")}
+            ${s.caricato ? sezioneScorrimenti : ""}</section></details>`;
+      disegnaControlli(v.controlli, m.mese);
+      const vista = () => {
+        const f = v.file[stato.fileVista];
+        $("nome-file-vista").textContent = f.nome;
+        stato.memoriaFile = stato.memoriaFile || { scorrimenti: {}, graduatorie: {} };
+        App.vistaExcel($("vista-file"), f, stato.fileVista, { conferme: true, puoConfermare: false, memoria: stato.memoriaFile[stato.fileVista] });
+        document.querySelectorAll("[data-file-vista]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.fileVista === stato.fileVista)));
+      };
+      document.querySelectorAll("[data-file-vista]").forEach(b => b.onclick = () => { stato.fileVista = b.dataset.fileVista; vista(); });
+      vista();
       document.querySelectorAll("form.carica-file").forEach(f => f.onsubmit = async (e) => {
         e.preventDefault();
         const dati = new FormData(); dati.append("file", f.querySelector("input").files[0]);
@@ -719,8 +771,6 @@
         catch (err) { toast(err.message); f.querySelector("button").disabled = false; }
       });
       document.querySelectorAll("[data-chiedi]").forEach(b => b.onclick = () => chiediVerifica(richieste[Number(b.dataset.chiedi)]));
-      caricaControlliFile(m.mese);
-      document.querySelectorAll("[data-vedi]").forEach(b => b.onclick = () => vediFile(b.dataset.vedi));
       const salva = () => chiama(`/api/monitoraggi/${m.mese}/riepilogo/testo`, corpoJson("PUT", { testo: $("testo-revisione").value }));
       $("salva-testo-revisione").onclick = async () => { try { await salva(); toast("Testo salvato"); } catch (err) { toast(err.message); } };
       $("copia-testo-revisione").onclick = () => copia($("testo-revisione").value, "Testo copiato");
@@ -734,16 +784,19 @@
       if ($("manda-revisione")) $("manda-revisione").onclick = () => revisione("ufficiale");
     }
     // cosa non torna nei file compilati: il file non ha evidenziazioni né note (richiesta del 2026-12-14)
-    async function caricaControlliFile(mese) {
+    function disegnaControlli(c, mese) {
       const box = $("controlli-file");
       if (!box) return;
-      let c;
-      try { c = await chiama(`/api/monitoraggi/${mese}/controlli-file`); } catch (err) { box.innerHTML = `<div class="errore">${esc(err.message)}</div>`; return; }
-      const elenco = (titolo, voci) => `<h3 style="margin:12px 0 4px">${titolo} ${voci.length ? `<span class="pillola p-warn">${voci.length} da controllare</span>` : `<span class="pillola p-ok">nessun problema</span>`}</h3>`
-        + (voci.length ? `<div class="scroll"><table><thead><tr><th>Bando</th><th>Prot.</th><th>Data</th><th>Cosa non torna</th></tr></thead><tbody>${voci.map(v =>
+      const elenco = (titolo, voci) => !voci.length ? "" : `<h3 style="margin:12px 0 4px">${titolo} <span class="pillola p-warn">${voci.length}</span></h3>`
+        + `<div class="scroll"><table><thead><tr><th>Bando</th><th>Prot.</th><th>Data</th><th>Cosa non torna</th><th></th></tr></thead><tbody>${voci.map((v, i) =>
           `<tr><td><a href="/monitoraggio/mensili/${encodeURIComponent(mese)}?scheda=tutti&cerca=${encodeURIComponent(v.codice || "")}">${esc(v.codice || "")}</a></td><td class="mono small">${esc(v.protocollo || "")}</td>
-          <td>${esc(dataIt(v.data))}</td><td><ul class="rilievi">${v.problemi.map(p => `<li>${esc(p)}</li>`).join("")}</ul></td></tr>`).join("")}</tbody></table></div>` : "");
-      box.innerHTML = `<h3 style="margin:14px 0 0">Da controllare prima di scaricare</h3>${elenco("Scorrimenti", c.scorrimenti)}${elenco("Graduatorie e bandi", c.graduatorie)}`;
+          <td>${esc(dataIt(v.data))}</td><td><ul class="rilievi">${v.problemi.map(p => `<li>${esc(p)}</li>`).join("")}</ul></td>
+          <td><button type="button" class="piccolo" data-anomalia-controllo="${titolo}|${i}" title="Segnala alla segreteria">Segnala anomalia</button></td></tr>`).join("")}</tbody></table></div>`;
+      box.innerHTML = (elenco("Scorrimenti", c.scorrimenti) + elenco("Graduatorie e bandi", c.graduatorie)) || `<p class="muted small" style="margin:0">Nei file da inviare non c'è niente da controllare.</p>`;
+      box.querySelectorAll("[data-anomalia-controllo]").forEach(b => b.onclick = () => {
+        const [titolo, i] = b.dataset.anomaliaControllo.split("|"), x = (titolo === "Scorrimenti" ? c.scorrimenti : c.graduatorie)[Number(i)];
+        App.segnalaAnomalia({ numero_bando: x.codice, codice: x.codice, protocollo: x.protocollo, mese, atto: titolo === "Scorrimenti" ? "scorrimento" : "graduatoria" });
+      });
     }
     async function chiediVerifica(v) {
       const m = stato.m, url = `/api/monitoraggi/${m.mese}/verifica-file/${v.file}/richiesta`;
@@ -816,16 +869,6 @@
       };
       if (o.querySelector("#rv-prova")) o.querySelector("#rv-prova").onclick = () => invia("prova");
       if (o.querySelector("#rv-si")) o.querySelector("#rv-si").onclick = () => invia("ufficiale");
-    }
-    async function vediFile(file) {
-      const m = stato.m;
-      let d;
-      try { d = await chiama(`/api/monitoraggi/${m.mese}/file-mese/${file}/anteprima`); } catch (err) { return toast(err.message); }
-      const o = apriFinestra(`<header><b>${file === "graduatorie" ? "File graduatorie (dall'estrazione)" : "File scorrimenti caricato"}</b> <span class="muted small">${d.righe.length} righe</span></header>
-        <div class="corpo"><div class="scroll" style="max-height:60vh"><table><thead><tr>${d.colonne.map(([, t]) => `<th>${esc(t)}</th>`).join("")}</tr></thead>
-        <tbody>${d.righe.map(x => `<tr>${d.colonne.map(([k]) => `<td class="small">${esc(x[k] ?? "")}</td>`).join("")}</tr>`).join("") || `<tr><td class="muted">Nessuna riga.</td></tr>`}</tbody></table></div></div>
-        <footer><a class="pulsante primario" href="/api/monitoraggi/${m.mese}/file-mese/${file}">Scarica</a><button type="button" id="vf-chiudi">Chiudi</button></footer>`);
-      o.querySelector("#vf-chiudi").onclick = chiudiFinestra;
     }
 
     // --- versioni salvate

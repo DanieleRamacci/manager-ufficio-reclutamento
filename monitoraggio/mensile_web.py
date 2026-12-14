@@ -6,7 +6,7 @@ from pathlib import Path
 
 from flask import Blueprint, jsonify, redirect, request, send_file, send_from_directory, session
 
-from . import esclusioni, excel_compilati, atti, attivita, avvisi_scorrimenti, comunicazioni, protocollo_email, config, db, difformita, estrazione_sol, excel_mese, impostazioni, mensile, portale, posta, profili, punteggi, referenti, revisione, scorrimenti_compilato, sol_sessione, utenti
+from . import esclusioni, excel_compilati, atti, attivita, avvisi_scorrimenti, comunicazioni, protocollo_email, config, db, difformita, estrazione_sol, excel_mese, impostazioni, mensile, portale, posta, profili, punteggi, conferme, referenti, revisione, riepilogo_referenti, scorrimenti_compilato, sol_sessione, strutture, utenti
 
 STATIC = Path(__file__).resolve().parent / "static"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -121,10 +121,27 @@ def crea_blueprint_mensile(protezione=lambda f: f, solo_admin=lambda f: f, utent
     def api_avvisi_scorrimenti_salva():
         try:
             dati = request.get_json(silent=True) or {}
-            avvisi_scorrimenti.salva({k: str(dati.get(k) or "") for k in ("copia", "interni") if k in dati}, utente_corrente())
+            valori = {k: str(dati.get(k) or "") for k in ("copia", "interni") if k in dati}
+            if "reale" in dati:
+                valori["reale"] = bool(dati["reale"])
+            avvisi_scorrimenti.salva(valori, utente_corrente())
         except ValueError as e:
             return jsonify({"error": str(e)}), 400
         return jsonify(avvisi_scorrimenti.stato())
+
+    @bp.get("/api/impostazioni/riepilogo-referenti")
+    @protezione
+    @solo_admin
+    def api_riepilogo_referenti():
+        return jsonify(riepilogo_referenti.stato())
+
+    @bp.put("/api/impostazioni/riepilogo-referenti")
+    @protezione
+    @solo_admin
+    def api_riepilogo_referenti_salva():
+        dati = request.get_json(silent=True) or {}
+        riepilogo_referenti.salva({k: bool(dati[k]) for k in ("giornaliero", "tre_giorni", "reale") if k in dati}, utente_corrente())
+        return jsonify(riepilogo_referenti.stato())
 
     @bp.get("/api/impostazioni/programma-protocollo")
     @protezione
@@ -883,10 +900,7 @@ def crea_blueprint_mensile(protezione=lambda f: f, solo_admin=lambda f: f, utent
         return (file.filename, contenuto), None
 
     def _numeri_mobilita(conn, m: dict) -> set:
-        """I bandi che vanno nel foglio delle graduatorie di mobilità: mobilità e comandi del monitoraggio e quelli dell'export di mobilità."""
-        mob = estrazione_sol.caricata(conn, m["mese"], "mobilita")
-        return ({r.get("numero_bando") for r in comunicazioni.righe_mese(conn, m) if r.get("tipologia") in revisione.MOBILITA}
-                | {v["numero_bando"] for v in (mob["righe"] if mob else [])})
+        return excel_compilati.numeri_mobilita(conn, m)
 
     @bp.route("/api/monitoraggi/<mese>/estrazione-graduatorie", methods=["GET", "POST"])
     @protezione
@@ -1059,9 +1073,26 @@ def crea_blueprint_mensile(protezione=lambda f: f, solo_admin=lambda f: f, utent
             m = _trova(conn, mese)
             if not m:
                 return jsonify({"error": "Monitoraggio non trovato"}), 404
-            risposta = jsonify({"scorrimenti": excel_compilati.scorrimenti_del_mese(conn, m)[1],
+            risposta = jsonify({"scorrimenti": excel_compilati.scorrimenti_del_mese(conn, m, strutture.leggi_in_background)[1],
                                 "graduatorie": excel_compilati.graduatorie_del_mese(conn, m, _numeri_mobilita(conn, m))[2]})
             risposta.headers["Cache-Control"] = "no-store"  # può contenere nominativi
+            return risposta
+        finally:
+            conn.close()
+
+    @bp.get("/api/monitoraggi/<mese>/file-compilati")
+    @protezione
+    @solo_admin
+    def api_file_compilati(mese: str):
+        """I numeri del mese e i due file compilati dal software come tabelle, per la scheda «Riepilogo e revisione»
+        (richiesta dell'utente del 2026-12-14)."""
+        conn = _conn()
+        try:
+            m = _trova(conn, mese)
+            if not m:
+                return jsonify({"error": "Monitoraggio non trovato"}), 404
+            risposta = jsonify(conferme.vista(conn, m, None, fresco=True))
+            risposta.headers["Cache-Control"] = "no-store"  # contiene nominativi
             return risposta
         finally:
             conn.close()
@@ -1076,7 +1107,7 @@ def crea_blueprint_mensile(protezione=lambda f: f, solo_admin=lambda f: f, utent
             if not m or tipo not in ("scorrimenti", "graduatorie", "graduatorie-con-dati", "scorrimenti-compilato", "graduatorie-compilato"):
                 return jsonify({"error": "File non trovato"}), 404
             if tipo == "scorrimenti-compilato":  # compilati dal software, pronti da inviare, senza note (richieste del 2026-12-11 e 14)
-                contenuto, nome = excel_compilati.excel_scorrimenti(conn, m), excel_mese.nome_scorrimenti(m["mese_dati"])
+                contenuto, nome = excel_compilati.excel_scorrimenti(conn, m, strutture.leggi_in_background), excel_mese.nome_scorrimenti(m["mese_dati"])
             elif tipo == "graduatorie-compilato":
                 contenuto, nome = excel_compilati.excel_graduatorie(conn, m, _numeri_mobilita(conn, m)), excel_mese.nome_graduatorie(m["mese_dati"])
             elif tipo == "scorrimenti":

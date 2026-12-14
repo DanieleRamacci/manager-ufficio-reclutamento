@@ -4,7 +4,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from . import avvisi_scorrimenti, collegamento, config, db, difformita, impostazioni, notifiche, posta, referenti
+from . import avvisi_scorrimenti, collegamento, config, db, difformita, impostazioni, notifiche, posta, referenti, riepilogo_referenti
 from .raccolta import RaccoltaInCorso, avanzamento, raccogli
 
 log = logging.getLogger(__name__)
@@ -14,7 +14,8 @@ ATTIVITA = {
     "urp": {"nome": "Raccolta URP", "descrizione": "Bandi, allegati, archivio e controllo dei PDF", "scarto": 15, "attiva": True},
     "referenti": {"nome": "Aggiornamento referenti (RdP)", "descrizione": "Richiede un accesso: da lanciare con Esegui ora", "scarto": 45, "attiva": False},
     "confronto": {"nome": "Confronto fonti e difformità", "descrizione": "Aggiorna i badge delle correzioni", "scarto": 60, "attiva": True},
-    "scorrimenti": {"nome": "Avviso scorrimenti ai referenti", "descrizione": "Email agli RdP per ogni nuovo scorrimento presente su URP e nel file della segreteria", "scarto": 75, "attiva": False},
+    "scorrimenti": {"nome": "Avviso scorrimenti ai referenti", "descrizione": "Email agli RdP dell'ufficio per ogni nuovo scorrimento trovato su URP e/o nel file della segreteria", "scarto": 75, "orario": "08:00", "attiva": False},
+    "riepilogo_referenti": {"nome": "Riepilogo bandi da aggiornare ai referenti", "descrizione": "Email a ogni RdP dell'ufficio con i suoi bandi con difformità: ogni giorno e/o ogni 3 giorni", "scarto": 80, "orario": "08:15", "attiva": False},
     "riepilogo": {"nome": "Riepilogo email agli amministratori", "descrizione": "Esito della notte all'indirizzo dell'avviso", "scarto": 90, "attiva": False},
 }
 _in_corso: set[str] = set()
@@ -52,6 +53,8 @@ def _avanzamento_attivita(conn, chiave: str) -> str | None:
 
 
 def _orario_predefinito(chiave: str) -> str:
+    if ATTIVITA[chiave].get("orario"):  # avvisi ai referenti: al mattino (richiesta del 2026-12-14)
+        return ATTIVITA[chiave]["orario"]
     h, m = impostazioni.orario_raccolta()
     t = datetime(2000, 1, 1, h, m) + timedelta(minutes=ATTIVITA[chiave]["scarto"])
     return t.strftime("%H:%M")
@@ -201,6 +204,8 @@ def _lavoro(chiave: str, avviata_da: str, token, modalita) -> None:
             esito, dettaglio = "ok", "Difformità aggiornate"
         elif chiave == "scorrimenti":
             esito, dettaglio = avvisi_scorrimenti.esegui()
+        elif chiave == "riepilogo_referenti":
+            esito, dettaglio = riepilogo_referenti.esegui()
         else:
             esito, dettaglio = _esegui_riepilogo()
     except RaccoltaInCorso:

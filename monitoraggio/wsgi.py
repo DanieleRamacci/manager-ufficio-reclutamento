@@ -85,7 +85,7 @@ def crea_app() -> Flask:
     @app.get("/")
     @protezione
     def root():
-        return redirect("/monitoraggio" if utenti.ruolo_corrente() == utenti.AMMINISTRATORE else utenti.PAGINA_CONSULTAZIONE)
+        return redirect("/monitoraggio" if utenti.ruolo_corrente() in utenti.OPERATORI else utenti.PAGINA_CONSULTAZIONE)
 
     conn = db.connetti()
     try:

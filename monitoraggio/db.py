@@ -217,7 +217,7 @@ CREATE TABLE IF NOT EXISTS referenti_aggiornamento (
 SCHEMA_4 = """
 CREATE TABLE IF NOT EXISTS utente (
     username TEXT PRIMARY KEY,
-    ruolo TEXT NOT NULL CHECK (ruolo IN ('amministratore', 'dirigente', 'segreteria', 'lettura')),
+    ruolo TEXT NOT NULL CHECK (ruolo IN ('amministratore', 'supporto', 'dirigente', 'segreteria', 'lettura')),
     email TEXT,
     aggiunto_da TEXT,
     aggiunto_il TEXT NOT NULL
@@ -753,20 +753,42 @@ def _migra_comunicazioni(conn: sqlite3.Connection) -> None:
                       "Casella ufficio" if r["stato"] == "inviata" else "Segnata a mano", r["quando"], r["autore"]))
 
 
+# riepilogo dei bandi da aggiornare ai referenti (richiesta del 2026-12-14, riepilogo_referenti.py)
+SCHEMA_RIEPILOGO_REFERENTI = """
+CREATE TABLE IF NOT EXISTS riepilogo_referente_invio (
+    id INTEGER PRIMARY KEY,
+    tipo TEXT NOT NULL,
+    email TEXT NOT NULL,
+    quando TEXT NOT NULL,
+    esito TEXT NOT NULL,
+    bandi INTEGER NOT NULL DEFAULT 0,
+    nuove INTEGER NOT NULL DEFAULT 0,
+    messaggio TEXT
+);
+"""
+
+
 def inizializza(conn: sqlite3.Connection) -> None:
     """Crea le tabelle mancanti e aggiorna la versione dello schema (le CREATE sono idempotenti)."""
     conn.executescript(SCHEMA)
     conn.executescript(SCHEMA_2)
     conn.executescript(SCHEMA_3)
     conn.executescript(SCHEMA_4)
+    from . import anomalie, strutture  # struttura dai provvedimenti di scorrimento; anomalie per la segreteria (2026-12-14)
+    conn.executescript(strutture.SCHEMA)
+    conn.executescript(anomalie.SCHEMA)
+    conn.executescript(SCHEMA_RIEPILOGO_REFERENTI)
+    conn.executescript(strutture.SCHEMA_ELENCO)
+    from . import conferme  # spec 014: conferme dei referenti riga per riga
+    conn.executescript(conferme.SCHEMA)
     sql_utente = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'utente'").fetchone()[0]
-    if "'segreteria'" not in sql_utente:  # versioni 24 e 26: ruoli dirigente e segreteria; SQLite non cambia un CHECK, si ricrea la tabella
+    if "'supporto'" not in sql_utente:  # versioni 24, 26 e 2026-12-14: ruoli dirigente, segreteria e supporto; SQLite non cambia un CHECK, si ricrea la tabella
         email = "email" if "email" in {r[1] for r in conn.execute("PRAGMA table_info(utente)")} else "NULL"
         conn.executescript(f"""
             ALTER TABLE utente RENAME TO utente_vecchia;
             CREATE TABLE utente (
                 username TEXT PRIMARY KEY,
-                ruolo TEXT NOT NULL CHECK (ruolo IN ('amministratore', 'dirigente', 'segreteria', 'lettura')),
+                ruolo TEXT NOT NULL CHECK (ruolo IN ('amministratore', 'supporto', 'dirigente', 'segreteria', 'lettura')),
                 email TEXT,
                 aggiunto_da TEXT,
                 aggiunto_il TEXT NOT NULL

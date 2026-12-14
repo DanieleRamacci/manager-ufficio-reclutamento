@@ -366,5 +366,105 @@ window.App = (() => {
     ];
   }
 
-  return { $, esc, ora, dataIt, MESI, TIPOLOGIE, ATTI, ATTI_CON_SCHEDA, esportaExcel, colonneAtti, chipControllo, STATI_DESERTO, ORDINE_DESERTI, pillolaDeserto, chiama, json, toast, partiComunicazione, scomposizioneAtti, tabellaTotali, sezioniVerifica, apriFinestra, chiudiFinestra, avvisoAttesa, chipTipologia, cellaFonte, cellaRdp, collegaRdp, copia, celleCandidati, collegaCandidati, contieneTesto, pannelloCandidati, testataArea, dividiPerSede, sediDellaRiga, elencoRilievi };
+  // Anomalie segnalate alla segreteria su un bando (richiesta del 2026-12-14): le vedono amministratore, supporto e segreteria.
+  async function segnalaAnomalia(dati, dopo) {
+    const nota = prompt(`Anomalia sul bando ${dati.codice || dati.numero_bando}${dati.protocollo ? ` (prot. ${dati.protocollo})` : ""}.\n\nScrivi cosa non va: la vede la segreteria.`, "");
+    if (nota === null) return;
+    if (!nota.trim()) return toast("Scrivi cosa non va");
+    try { await chiama("/api/segreteria/anomalie", json("POST", { ...dati, nota })); toast("Anomalia segnalata alla segreteria"); if (dopo) dopo(); }
+    catch (err) { toast(err.message); }
+  }
+  function tabellaAnomalie(lista, linkBando) {
+    if (!lista.length) return `<p class="muted small">Nessuna anomalia.</p>`;
+    return `<div class="scroll"><table><thead><tr><th>Stato</th><th>Bando</th><th>Mese</th><th>Atto</th><th>Cosa non va</th><th>Segnalata da</th><th>Risposta</th><th></th></tr></thead><tbody>${lista.map(a => `<tr>
+      <td>${a.stato === "aperta" ? `<span class="pillola p-ko">aperta</span>` : `<span class="pillola p-ok">risolta</span>`}</td>
+      <td>${linkBando ? `<a href="${esc(linkBando(a))}">${esc(a.codice || a.numero_bando)}</a>` : esc(a.codice || a.numero_bando)}</td>
+      <td class="small">${esc(a.mese || "")}</td><td class="small">${esc(a.atto || "")}${a.protocollo ? ` <span class="mono">${esc(a.protocollo)}</span>` : ""}</td>
+      <td style="white-space:pre-wrap">${esc(a.nota)}</td><td class="small">${esc(a.creata_da || "")}<div class="muted">${ora(a.creata_il)}</div></td>
+      <td class="small" style="white-space:pre-wrap">${a.stato === "risolta" ? `${esc(a.risposta || "")}<div class="muted">${esc(a.risolta_da || "")} · ${ora(a.risolta_il)}</div>` : ""}</td>
+      <td>${a.stato === "aperta" ? `<button type="button" class="piccolo" data-anomalia-risolvi="${a.id}">Risolta</button>` : `<button type="button" class="piccolo" data-anomalia-riapri="${a.id}">Riapri</button>`}</td></tr>`).join("")}</tbody></table></div>`;
+  }
+  function collegaAnomalie(radice, dopo) {
+    radice.querySelectorAll("[data-anomalia-risolvi]").forEach(b => b.onclick = async () => {
+      const risposta = prompt("Cosa è stato fatto? (facoltativo)", "");
+      if (risposta === null) return;
+      try { await chiama(`/api/segreteria/anomalie/${b.dataset.anomaliaRisolvi}`, json("PUT", { stato: "risolta", risposta })); dopo(); } catch (err) { toast(err.message); }
+    });
+    radice.querySelectorAll("[data-anomalia-riapri]").forEach(b => b.onclick = async () => {
+      try { await chiama(`/api/segreteria/anomalie/${b.dataset.anomaliaRiapri}`, json("PUT", { stato: "aperta" })); dopo(); } catch (err) { toast(err.message); }
+    });
+  }
+
+  // Un file Excel mostrato come tabelle, un foglio per scheda (riepilogo e revisione, richiesta del 2026-12-14); le righe «TOTALE …» in
+  // grassetto. Con le conferme (spec 014): una colonna «Conferma» con chi ha confermato; il referente conferma le righe dei suoi bandi
+  // e cambia la sede di assegnazione degli scorrimenti. opzioni: { conferme, puoConfermare, referente, conferma(meta, extra), annulla(meta), strutture() }
+  function vistaExcel(radice, file, chiave, opzioni = {}) {
+    const fogli = file.fogli || [];
+    if (!fogli.length) { radice.innerHTML = `<p class="muted small">Il file non ha fogli.</p>`; return; }
+    // opzioni.memoria: foglio e filtri restano dopo un nuovo disegno della pagina (conferma, annulla)
+    const mem = opzioni.memoria || radice;
+    let scelto = fogli.find(f => f.nome === mem.foglioScelto) ? mem.foglioScelto : fogli.find(f => f.nome === radice.dataset.foglio) ? radice.dataset.foglio : fogli[0].nome;
+    const filtri = mem._filtri || (mem._filtri = { daConfermare: false, miei: !!opzioni.referente, rdp: "" });
+    const cella = (v) => v === null || v === undefined ? "" : esc(v);
+    const cellaConferma = (x) => {
+      if (!x) return "<td></td>";
+      if (!x.prima) return `<td class="muted small" title="Stessa graduatoria: vale la conferma della prima riga">↑</td>`;
+      const c = x.conferma;
+      if (c) return `<td style="white-space:nowrap"><span class="pillola p-ok" title="Confermata il ${esc(ora(c.quando))}">✓ ${esc(c.nome)}</span>${c.sede_origine === "lista" || c.sede_origine === "mano" ? `<div class="small muted">sede ${c.sede_origine === "mano" ? "scritta a mano" : "cambiata"}</div>` : ""}${c.mia && opzioni.puoConfermare ? ` <button type="button" class="piccolo" data-annulla="${esc(x.chiave)}">Annulla</button>` : ""}</td>`;
+      if (opzioni.puoConfermare && x.mia) return `<td><button type="button" class="piccolo primario" data-conferma="${esc(x.chiave)}">Confermo</button></td>`;
+      return `<td class="muted small" title="${esc((x.rdp || []).join(", "))}">da confermare</td>`;
+    };
+    const disegna = () => {
+      radice.dataset.foglio = scelto; mem.foglioScelto = scelto;
+      const f = fogli.find(x => x.nome === scelto), meta = f.meta || [];
+      const conConferme = opzioni.conferme && meta.some(Boolean);
+      const iSede = f.intestazioni.indexOf("STRUTTURA RICHIEDENTE");
+      const rdpTutti = [...new Set(meta.filter(Boolean).flatMap(x => x.rdp || []))].sort();
+      let righe = f.righe.map((r, i) => [r, meta[i]]);
+      if (conConferme) {
+        // una graduatoria resta intera: si filtra sulla prima riga del blocco
+        const passa = (x) => x && (!filtri.daConfermare || !x.conferma) && (!filtri.miei || x.mia) && (!filtri.rdp || (x.rdp || []).includes(filtri.rdp));
+        const chiaviOk = new Set(meta.filter(x => x && x.prima && passa(x)).map(x => x.chiave));
+        if (filtri.daConfermare || filtri.miei || filtri.rdp) righe = righe.filter(([, x]) => x && chiaviOk.has(x.chiave));
+      }
+      radice.innerHTML = `<div class="schede" role="tablist" style="margin-bottom:8px">${fogli.map(x => `<button type="button" role="tab" data-foglio-${chiave}="${esc(x.nome)}" aria-selected="${x.nome === scelto}">${esc(x.nome)}${x.nome === "Riepilogo" ? "" : ` (${x.persone ?? x.righe.length})`}</button>`).join("")}</div>
+        ${conConferme ? `<div class="riga" style="margin-bottom:8px;align-items:center"><label class="spunta"><input type="checkbox" data-filtro="daConfermare"${filtri.daConfermare ? " checked" : ""}> solo da confermare</label>
+          ${opzioni.referente ? `<label class="spunta"><input type="checkbox" data-filtro="miei"${filtri.miei ? " checked" : ""}> solo i miei bandi</label>` : `<select data-filtro-rdp aria-label="RdP"><option value="">Tutti gli RdP</option>${rdpTutti.map(n => `<option${n === filtri.rdp ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>`}</div>` : ""}
+        ${righe.length ? `<div class="scroll" style="max-height:620px"><table class="vista-excel"><thead><tr>${conConferme ? "<th>Conferma</th>" : ""}${f.intestazioni.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${righe.map(([r, x]) => {
+          const totale = /^TOTALE/i.test(String(r[0] ?? "")) || /^Totale$/i.test(String(r[0] ?? ""));
+          const stile = totale ? ' style="font-weight:600;background:#f3f4f6"' : x && x.mia && opzioni.referente ? ' style="background:#eef6ff"' : "";
+          return `<tr${stile}>${conConferme ? cellaConferma(x) : ""}${r.map((v, j) => j === iSede && x && x.mia && opzioni.puoConfermare
+            ? `<td>${cella(v) || `<span class="muted small">sede non trovata nel provvedimento</span>`} <button type="button" class="piccolo" data-sede="${esc(x.chiave)}">Cambia</button></td>`
+            : `<td>${cella(v)}</td>`).join("")}</tr>`;
+        }).join("")}</tbody></table></div>` : `<p class="muted small">${f.righe.length ? "Nessuna riga con questi filtri." : "Foglio vuoto: nel mese non ci sono righe per questo foglio."}</p>`}`;
+      radice.querySelectorAll(`[data-foglio-${chiave}]`).forEach(b => b.onclick = () => { scelto = b.getAttribute(`data-foglio-${chiave}`); disegna(); });
+      radice.querySelectorAll("[data-filtro]").forEach(c => c.onchange = () => { filtri[c.dataset.filtro] = c.checked; disegna(); });
+      radice.querySelectorAll("[data-filtro-rdp]").forEach(c => c.onchange = () => { filtri.rdp = c.value; disegna(); });
+      const trova = (k) => meta.find(x => x && x.chiave === k && x.prima);
+      radice.querySelectorAll("[data-conferma]").forEach(b => b.onclick = () => { b.disabled = true; opzioni.conferma(trova(b.dataset.conferma), {}); });
+      radice.querySelectorAll("[data-annulla]").forEach(b => b.onclick = () => { b.disabled = true; opzioni.annulla(trova(b.dataset.annulla)); });
+      radice.querySelectorAll("[data-sede]").forEach(b => b.onclick = () => cambiaSede(trova(b.dataset.sede)));
+    };
+    async function cambiaSede(x) {
+      let elenco = [];
+      try { elenco = await opzioni.strutture(); } catch (err) { toast(err.message); }
+      const o = apriFinestra(`<header><b>Sede di assegnazione</b></header><div class="corpo">
+        <p class="small muted" style="margin-top:0">Letta dal provvedimento: <b>${esc(x.sede || "non trovata")}</b>. Cerca per nome, sigla o città e scegli dall'elenco (istituti CNR, sedi secondarie, uffici e strutture lette dai provvedimenti); se non c'è, scrivila nella forma «Nome (SIGLA) - sede di Città».</p>
+        <input type="search" id="sede-cerca" list="sede-elenco" style="width:100%" placeholder="es. IRSA Bari" autocomplete="off">
+        <datalist id="sede-elenco">${elenco.map(s => `<option value="${esc(s)}"></option>`).join("")}</datalist>
+        <div class="small muted" id="sede-tipo" style="margin-top:6px"></div></div>
+        <footer><button type="button" id="sede-no">Annulla</button><button class="primario" type="button" id="sede-si">Conferma questa sede</button></footer>`);
+      const campo = o.querySelector("#sede-cerca"), tipo = () => elenco.includes(campo.value.trim()) ? "lista" : "mano";
+      campo.oninput = () => { o.querySelector("#sede-tipo").textContent = campo.value.trim() ? (tipo() === "lista" ? "Dall'elenco" : "Scritta a mano: l'ufficio la controllerà") : ""; };
+      campo.focus();
+      o.querySelector("#sede-no").onclick = chiudiFinestra;
+      o.querySelector("#sede-si").onclick = () => {
+        if (!campo.value.trim()) return toast("Scegli o scrivi la sede");
+        chiudiFinestra(); opzioni.conferma(x, { sede: campo.value.trim(), sede_origine: tipo() });
+      };
+    }
+    disegna();
+  }
+
+  return { segnalaAnomalia, tabellaAnomalie, collegaAnomalie, vistaExcel, $, esc, ora, dataIt, MESI, TIPOLOGIE, ATTI, ATTI_CON_SCHEDA, esportaExcel, colonneAtti, chipControllo, STATI_DESERTO, ORDINE_DESERTI, pillolaDeserto, chiama, json, toast, partiComunicazione, scomposizioneAtti, tabellaTotali, sezioniVerifica, apriFinestra, chiudiFinestra, avvisoAttesa, chipTipologia, cellaFonte, cellaRdp, collegaRdp, copia, celleCandidati, collegaCandidati, contieneTesto, pannelloCandidati, testataArea, dividiPerSede, sediDellaRiga, elencoRilievi };
 })();

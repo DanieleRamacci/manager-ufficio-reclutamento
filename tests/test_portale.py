@@ -205,7 +205,8 @@ def _pagine_aperte(admin, c, mese, ammesse):
 def _ammesse(mese):
     return {"/referenti", "/referenti/stato", "/referenti/monitoraggi", f"/referenti/monitoraggi/{mese}", "/referenti/profili",
             "/api/area-referenti/bandi", "/api/area-referenti/chi", "/api/area-referenti/consulta/stato", "/api/area-referenti/consulta/monitoraggi",
-            f"/api/area-referenti/consulta/monitoraggi/{mese}", "/monitoraggio/app.css", "/monitoraggio/app.js"}
+            f"/api/area-referenti/consulta/monitoraggi/{mese}", "/monitoraggio/app.css", "/monitoraggio/app.js",
+            f"/api/area-referenti/consulta/monitoraggi/{mese}/file", "/api/area-referenti/consulta/strutture"}  # spec 014
 
 
 def test_il_referente_apre_solo_le_pagine_dell_area(area):
@@ -546,3 +547,19 @@ def test_segnalazione_di_errore_sulla_riga_con_le_fonti(area):
     assert riga["errore"]["segnalabile"] and riga["errore"]["segnalazione"]["fonti"] == ["sol", "urp"]
     # chi non è RdP della riga non può segnalarla
     assert all(not r["errore"]["segnalabile"] for r in righe if "rdp" not in r["come"])
+
+
+def test_area_file_del_mese_e_conferme(area):
+    # spec 014: il referente vede i file del mese con le conferme; una riga che non c'è non si conferma
+    admin, mese, inviati = area
+    c = _entra(admin, inviati, ANNA)
+    r = c.get(f"/api/area-referenti/consulta/monitoraggi/{mese}/file")
+    assert r.status_code == 200 and "no-store" in r.headers.get("Cache-Control", "")
+    d = r.get_json()
+    assert d["puo_confermare"] is True and set(d["file"]) == {"scorrimenti", "graduatorie"}
+    assert {"righe", "confermate", "mie", "mie_confermate"} <= set(d["conteggi_conferme"])
+    assert "controlli" not in d  # quello che non torna resta all'ufficio
+    assert c.post(f"/api/area-referenti/consulta/monitoraggi/{mese}/conferma", json={"file": "scorrimenti", "chiave": "s|nessuno"}).status_code == 409
+    assert c.post(f"/api/area-referenti/consulta/monitoraggi/{mese}/conferma", json={"file": "xx", "chiave": "a"}).status_code == 400
+    assert c.post(f"/api/area-referenti/consulta/monitoraggi/{mese}/conferma/annulla", json={"file": "scorrimenti", "chiave": "s|nessuno"}).status_code == 403
+    assert isinstance(c.get("/api/area-referenti/consulta/strutture").get_json()["strutture"], list)

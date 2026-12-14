@@ -34,6 +34,7 @@
     <button type="button" role="tab" id="tab-file" aria-selected="true">File Excel della segreteria</button>
     <button type="button" role="tab" id="tab-protocollo" aria-selected="false">Documenti in uscita protocollo <span id="conteggio-protocollo"></span></button>
     <button type="button" role="tab" id="tab-riepilogo" aria-selected="false">Riepilogo del mese</button>
+    <button type="button" role="tab" id="tab-anomalie" aria-selected="false">Anomalie <span id="conteggio-anomalie"></span></button>
   </nav>
   <div id="pannello-file">
   <section>
@@ -66,6 +67,15 @@
     <div id="r-corpo"></div>
   </div>
 
+  <div id="pannello-anomalie" hidden>
+    <section>
+      <div class="tra"><h2 style="margin:0">Anomalie</h2><button type="button" id="nuova-anomalia">Segnala anomalia…</button></div>
+      <p class="muted small">Quello che non va in un bando, segnalato con una nota da chi lavora sul monitoraggio (o dalla segreteria). Quando è sistemato, segnalo come risolto scrivendo cosa è stato fatto: chi l'ha segnalato lo vede.</p>
+      <div class="riga" style="margin:8px 0"><label>Stato <select id="a-stato"><option value="aperta">Aperte</option><option value="risolta">Risolte</option><option value="">Tutte</option></select></label></div>
+      <div id="a-corpo"><p class="muted">Caricamento…</p></div>
+    </section>
+  </div>
+
   <div id="pannello-protocollo" hidden>
     <section>
       <h2 style="margin-bottom:4px">Documenti in uscita protocollo</h2>
@@ -96,11 +106,29 @@ let versioneVista = null, atti = [];
 
 // --- schede
 function apriScheda(quale) {
-  for (const k of ["file", "protocollo", "riepilogo"]) { $(`pannello-${k}`).hidden = quale !== k; $(`tab-${k}`).setAttribute("aria-selected", String(quale === k)); }
+  for (const k of ["file", "protocollo", "riepilogo", "anomalie"]) { $(`pannello-${k}`).hidden = quale !== k; $(`tab-${k}`).setAttribute("aria-selected", String(quale === k)); }
   history.replaceState(null, "", quale === "file" ? location.pathname : `#${quale}`);
   if (quale === "protocollo") caricaProtocolli();
   if (quale === "riepilogo") caricaMesiRiepilogo();
+  if (quale === "anomalie") caricaAnomalie();
 }
+$("tab-anomalie").onclick = () => apriScheda("anomalie");
+
+// --- anomalie segnalate sui bandi (richiesta del 2026-12-14): le scrivono amministratore e supporto monitoraggio, la segreteria le risolve
+async function caricaAnomalie() {
+  try {
+    const d = await chiama(`/api/segreteria/anomalie${$("a-stato").value ? `?stato=${$("a-stato").value}` : ""}`);
+    $("conteggio-anomalie").innerHTML = d.aperte ? `<span class="numero-ko">${d.aperte}</span>` : "";
+    $("a-corpo").innerHTML = App.tabellaAnomalie(d.anomalie);
+    App.collegaAnomalie($("a-corpo"), caricaAnomalie);
+  } catch (err) { $("a-corpo").innerHTML = `<div class="errore">${esc(err.message)}</div>`; }
+}
+$("a-stato").onchange = caricaAnomalie;
+$("nuova-anomalia").onclick = () => {
+  const bando = prompt("Bando (es. 367.500 o il codice completo):", "");
+  if (bando && bando.trim()) App.segnalaAnomalia({ numero_bando: bando.trim(), codice: bando.trim() }, caricaAnomalie);
+};
+chiama("/api/segreteria/anomalie?stato=aperta").then(d => { if (d.aperte) $("conteggio-anomalie").innerHTML = `<span class="numero-ko">${d.aperte}</span>`; }).catch(() => {});
 $("tab-file").onclick = () => apriScheda("file");
 $("tab-protocollo").onclick = () => apriScheda("protocollo");
 $("tab-riepilogo").onclick = () => apriScheda("riepilogo");
@@ -218,7 +246,7 @@ $("nuova-chiave").onclick = async () => {
   } catch (err) { toast(err.message); }
 };
 ["p-stato", "p-tipo", "p-attenzione", "p-q"].forEach(id => $(id).addEventListener("input", () => P && disegnaProtocolli()));
-if (location.hash === "#protocollo" || location.hash === "#riepilogo") setTimeout(() => apriScheda(location.hash.slice(1)), 0);
+if (["#protocollo", "#riepilogo", "#anomalie"].includes(location.hash)) setTimeout(() => apriScheda(location.hash.slice(1)), 0);
 
 
 async function disegnaRapporto(v) {

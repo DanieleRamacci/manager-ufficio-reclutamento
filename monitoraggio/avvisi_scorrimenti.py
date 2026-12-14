@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 INIZIATO = "avviso_scorrimenti_iniziato"
 COPIA = "avviso_scorrimenti_cc"
 INTERNI = "avviso_scorrimenti_interni"
+REALE = "avviso_scorrimenti_reale"  # spunta «invio diretto agli RdP»: senza, gli avvisi vanno all'indirizzo di prova (2026-12-14)
 MAX_TENTATIVI = 5
 GIORNI_RECUPERO = 30  # chi entra nell'elenco dopo riceve solo gli scorrimenti recenti, non quelli di mesi fa
 
@@ -45,14 +46,20 @@ def _controlla(testo: str | None) -> list[str]:
     return indirizzi
 
 
+def reale() -> bool:
+    return impostazioni._leggi(REALE) == "1"
+
+
 def salva(dati: dict, autore: str | None) -> None:
-    """`copia`: la segreteria in copia; `interni`: le persone dell'ufficio. Solo i campi presenti."""
+    """`copia`: la segreteria in copia; `interni`: le persone dell'ufficio; `reale`: invio diretto agli RdP. Solo i campi presenti."""
     valori = {chiave: _controlla(dati[campo]) for campo, chiave in (("copia", COPIA), ("interni", INTERNI)) if campo in dati}
     conn = db.connetti()
     db.inizializza(conn)
     try:
         for chiave, indirizzi in valori.items():
             impostazioni._scrivi(conn, chiave, ", ".join(indirizzi), autore)
+        if "reale" in dati:
+            impostazioni._scrivi(conn, REALE, "1" if dati["reale"] else "0", autore)
     finally:
         conn.close()
 
@@ -95,7 +102,8 @@ def messaggio(r: dict) -> tuple[str, str]:
     corpo = (f"Gentili tutte e tutti,\n\nabbiamo rilevato {_DOVE[tuple(_dove(r))]} la pubblicazione di uno scorrimento/utilizzo della "
              f"graduatoria per il bando {codice}{titolo}: provvedimento del {_data_it(r.get('data'))}{prot}.\n\n"
              + (f"Documento pubblicato su URP: {link}\n\n" if link and "urp" in _dove(r) else "")
-             + "Se lo scorrimento non vi è stato notificato, vi chiediamo di richiedere il provvedimento di scorrimento a chi se n'è occupato.\n\n"
+             + "Vi chiediamo di aggiornare Selezioni Online con lo scorrimento (numero e data del protocollo di assunzione degli idonei). "
+             "Se lo scorrimento non vi è stato notificato, richiedete il provvedimento a chi se n'è occupato.\n\n"
              f"Cordiali saluti,\n{posta.impostazioni_email()['firma'] or ''}\n")
     return oggetto, corpo
 
@@ -143,7 +151,8 @@ def esegui() -> tuple[str, str]:
             if destinatari:
                 oggetto, corpo = messaggio(r)
                 try:
-                    esito, testo = ("prova" if posta.invia(destinatari, oggetto, corpo, cc=copia) else "inviato"), None
+                    modo = "diretto" if reale() else "prova"
+                    esito, testo = ("prova" if posta.invia(destinatari, oggetto, corpo, cc=copia, modo=modo) else "inviato"), None
                 except posta.PostaErrore as e:
                     esito, testo = "errore", str(e)
             inviati += esito in ("inviato", "prova")
@@ -179,4 +188,4 @@ def elenco(limite: int = 50) -> list[dict]:
 
 
 def stato() -> dict:
-    return {"copia": copia_segreteria(), "interni": interni(), "iniziato_il": impostazioni._leggi(INIZIATO), "avvisi": elenco()}
+    return {"copia": copia_segreteria(), "interni": interni(), "reale": reale(), "iniziato_il": impostazioni._leggi(INIZIATO), "avvisi": elenco()}

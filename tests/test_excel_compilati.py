@@ -55,13 +55,25 @@ def test_scorrimenti_compilato(db):
     # scartato a mano dal monitoraggio: non va nel file
     esclusioni.escludi(db, m["mese"], {"numero_bando": "367.601", "codice": "367.601 FA ISTC", "atto": "scorrimento", "protocollo": "488200",
                                        "data": "2026-11-20", "motivo": "cambio_data"}, "admin")
-    wb = openpyxl.load_workbook(io.BytesIO(excel_compilati.excel_scorrimenti(db, m)))
+    # i provvedimenti su URP: quello del 488100 già letto (la struttura di assegnazione), quello del 488300 non ancora
+    u = scheda("urp", "u1", "367.601 FA ISTC", "367.601", documenti=[
+        dict(doc("p1", "scorrimento", "488100", "2026-11-12"), url="http://urp/p1.pdf"),
+        dict(doc("p3", "scorrimento", "488300", "2026-11-25"), url="http://urp/p3.pdf")])
+    salva(db, "urp", [u])
+    db.execute("INSERT INTO struttura_provvedimento (url, letto_il, esito, assegnazioni) VALUES (?, '2026-12-14', 'letto', ?)",
+               ("http://urp/p1.pdf", json.dumps([{"parole": ["inventato", "la", "nome", "sig", "ra"],
+                                                    "struttura": "Istituto di Scienze e Tecnologie della Cognizione (ISTC) - sede di Roma"}])))
+    da_leggere = []
+    wb = openpyxl.load_workbook(io.BytesIO(excel_compilati.excel_scorrimenti(db, m, da_leggere.extend)))
+    assert da_leggere == ["http://urp/p3.pdf"]  # la pagina li fa leggere in un thread
     ws = wb["FUNZ 5"]
     righe = [[c.value for c in r] for r in ws.iter_rows(min_row=3) if r[0].value and "TOTALE" not in str(r[0].value)]
     # i nominativi vengono dal file della segreteria, anche quando su Selezioni Online non ci sono ancora (488300)
     assert [(r[4], r[6], r[7]) for r in righe] == [("Nome Inventato", "488100 del 12/11/2026", "Subentro"), ("Nome Inventato", "488300 del 25/11/2026", "Scorrimento")]
     assert not any("488200" in str(r[6]) for r in righe)
-    assert all(r[2] is None and r[3] is None and r[5] is None for r in righe)  # struttura, richiesta e DG vuoti (decisione del 2026-12-14)
+    # struttura dal provvedimento su URP, sempre «Nome (SIGLA) - sede di Città»; richiesta e DG vuoti (decisioni del 2026-12-14)
+    assert [r[2] for r in righe] == ["Istituto di Scienze e Tecnologie della Cognizione (ISTC) - sede di Roma", None]
+    assert all(r[3] is None and r[5] is None for r in righe)
     assert ws["I2"].value == "DATA SCORRIMENTO" and [r[8].date().isoformat() for r in righe] == ["2026-11-12", "2026-11-25"]
     # il file generato si rilegge con la data, per la verifica
     from monitoraggio import scorrimenti_compilato
@@ -71,6 +83,7 @@ def test_scorrimenti_compilato(db):
     # quello che non torna è nei controlli da guardare nel monitoraggio
     controlli = {c["protocollo"]: c["problemi"] for c in excel_compilati.scorrimenti_del_mese(db, m)[1]}
     assert "488100" not in controlli and any("dati SOL da aggiornare" in p for p in controlli["488300"])
+    assert any("ancora da leggere" in p for p in controlli["488300"])
     # dopo ogni blocco dello stesso bando il suo totale, niente totale complessivo
     totali = [(ws.cell(i, 1).value, ws.cell(i, 2).value) for i in range(3, ws.max_row + 1) if "TOTALE" in str(ws.cell(i, 1).value)]
     assert totali == [("TOTALE 367.601 FA ISTC", 2)]
@@ -170,3 +183,19 @@ def test_blocchi_colorati():
     assert colori[:3] == [a, a, b] and colori[4] == a
     assert ws.cell(5, 1).fill.fgColor.rgb[-6:] == ws.cell(5, 2).fill.fgColor.rgb[-6:] == b
     assert ws.cell(5, 1).border.top.style == "medium" and ws.cell(4, 1).border.top.style is None
+
+
+def test_file_del_mese_come_tabelle(db):
+    """Riepilogo e revisione (richiesta del 2026-12-14): i numeri del mese e i due file come si scaricano, in tabelle."""
+    m = _monitoraggio(db)
+    v = excel_compilati.file_del_mese(db, m, set())
+    c = v["conteggi"]
+    assert (c["scorrimenti"], c["persone_scorrimenti"], c["subentri"], c["persone_subentri"]) == (3, 3, 1, 1)
+    assert c["graduatorie"] == 1 and c["candidati"] >= 1
+    fogli = {f["nome"]: f for f in v["file"]["scorrimenti"]["fogli"]}
+    assert list(fogli)[0] == "Riepilogo" and "FUNZ 5" in fogli
+    funz = fogli["FUNZ 5"]
+    assert funz["intestazioni"][:2] == ["BANDO SU CUI SCORRERE", "N. POSIZIONI"] and funz["persone"] == 3
+    assert any(str(r[0]).startswith("TOTALE") for r in funz["righe"])
+    assert all("/" in r[8] for r in funz["righe"] if not str(r[0]).startswith("TOTALE"))  # date come 12/11/2026
+    assert "Graduatorie pubblicate" in {f["nome"] for f in v["file"]["graduatorie"]["fogli"]}

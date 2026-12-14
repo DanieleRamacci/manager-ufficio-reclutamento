@@ -21,13 +21,13 @@
     <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
       <section id="s-utenti" hidden>
         <h2>Utenti</h2>
-        <p class="muted small">Gli amministratori avviano raccolte e verifiche, creano i monitoraggi e inviano le email. Chi ha il ruolo di lettura vede tutte le tabelle, compresi i dati dei candidati. Le modifiche hanno effetto subito.</p>
+        <p class="muted small">Gli amministratori avviano raccolte e verifiche, creano i monitoraggi e inviano le email. Il supporto monitoraggio fa lo stesso sui monitoraggi (le sue email partono con il suo nome come mittente) e segnala anomalie alla segreteria, ma non gestisce utenti e impostazioni. Chi ha il ruolo di lettura vede tutte le tabelle, compresi i dati dei candidati. Le modifiche hanno effetto subito.</p>
         <div class="card" id="link-aree" style="margin-bottom:12px"></div>
         <div class="card" style="background:var(--surface-2)"><h3 style="margin-top:0">Aggiungi una persona</h3>
           <form id="aggiungi" class="riga">
             <label>Nome utente di Selezioni Online <input id="nome" placeholder="nome.cognome" autocomplete="off"></label>
             <label>Email, se diversa da nome.cognome@cnr.it <input id="email-utente" type="email" placeholder="nome.cognome@cnr.it" autocomplete="off" size="28"></label>
-            <label>Ruolo <select id="ruolo"><option value="lettura">Lettura (solo i bandi di cui è RdP)</option><option value="segreteria">Segreteria (tutti i bandi, punteggi solo dove è RdP)</option><option value="dirigente">Dirigente ufficio (tutti i bandi)</option><option value="amministratore">Amministratore</option></select></label>
+            <label>Ruolo <select id="ruolo"><option value="lettura">Lettura (solo i bandi di cui è RdP)</option><option value="segreteria">Segreteria (tutti i bandi, punteggi solo dove è RdP)</option><option value="dirigente">Dirigente ufficio (tutti i bandi)</option><option value="supporto">Supporto monitoraggio (come l'amministratore, senza impostazioni)</option><option value="amministratore">Amministratore</option></select></label>
             <button class="primario" type="submit">Aggiungi</button>
           </form>
           <div class="errore" id="errore-utenti" role="alert" hidden style="margin-top:8px"></div></div>
@@ -89,15 +89,26 @@
         </form>
         <p class="muted small" id="note-aggiornamenti"></p>
         <h3>Avviso scorrimenti ai referenti</h3>
-        <p class="muted small" style="margin-top:0">Con l'attività «Avviso scorrimenti ai referenti» attiva, dopo l'aggiornamento notturno gli RdP <b>che fanno parte dell'ufficio</b> ricevono un'email per ogni nuovo scorrimento pubblicato, trovato nel file della segreteria e/o su URP, con il link al documento URP: se non è stato loro notificato, chiedono il provvedimento a chi se n'è occupato. Le difformità restano nell'email manuale del monitoraggio. Ogni scorrimento si avvisa una sola volta e l'invio resta registrato qui sotto; alla prima esecuzione gli scorrimenti già presenti vengono solo registrati. Gli invii seguono le impostazioni Email (prova / ufficiali).</p>
+        <p class="muted small" style="margin-top:0">Con l'attività «Avviso scorrimenti ai referenti» attiva, dopo l'aggiornamento notturno gli RdP <b>che fanno parte dell'ufficio</b> ricevono un'email per ogni nuovo scorrimento pubblicato, trovato nel file della segreteria e/o su URP, con il link al documento URP: se non è stato loro notificato, chiedono il provvedimento a chi se n'è occupato. Le difformità restano nell'email manuale del monitoraggio. Ogni scorrimento si avvisa una sola volta e l'invio resta registrato qui sotto; alla prima esecuzione gli scorrimenti già presenti vengono solo registrati. Parte all'orario dell'attività (predefinito: le 8:00).</p>
         <form id="modulo-scorrimenti">
           <label class="campo-largo">Persone dell'ufficio che ricevono l'avviso, se sono RdP del bando <textarea id="scorrimenti-interni" style="min-height:70px" placeholder="una email per riga, o separate da virgola"></textarea></label>
           <p class="muted small" style="margin:4px 0 0">Gli RdP esterni all'ufficio non ricevono nulla. Con l'elenco vuoto non parte nessuna email. Chi viene aggiunto dopo riceve solo gli scorrimenti degli ultimi 30 giorni.</p>
+          <label class="spunta" style="display:flex;gap:6px;margin-top:10px"><input type="checkbox" id="scorrimenti-reale"> <span><b>Invio diretto agli RdP</b> (toglie la modalità di prova): senza la spunta gli avvisi vanno solo all'indirizzo di prova delle impostazioni Email</span></label>
           <div class="riga" style="margin-top:10px;align-items:center"><label>In copia (segreteria) <input type="text" id="scorrimenti-cc" autocomplete="off" size="40" placeholder="una o più email separate da virgola"></label>
           <button type="submit">Salva</button><span class="muted small" id="esito-scorrimenti" aria-live="polite"></span></div>
         </form>
         <div class="errore" id="errore-scorrimenti" role="alert" hidden style="margin-top:8px"></div>
         <div class="scroll" style="margin-top:8px"><table id="avvisi-scorrimenti" style="min-width:760px"></table></div>
+        <h3>Riepilogo dei bandi da aggiornare ai referenti</h3>
+        <p class="muted small" style="margin-top:0">Con l'attività «Riepilogo bandi da aggiornare ai referenti» attiva (predefinito alle 8:15), ogni RdP <b>dell'ufficio</b> (lo stesso elenco dell'avviso scorrimenti: gli esterni no) riceve un'email semplice con i suoi bandi che hanno difformità aperte nei monitoraggi in corso: atto per atto (graduatoria, scorrimento, rettifica), con cosa non torna, da aggiornare su Selezioni Online. Chi non ha niente da aggiornare non riceve nulla.</p>
+        <form id="modulo-riepilogo-referenti">
+          <label class="spunta" style="display:flex;gap:6px"><input type="checkbox" id="rr-tre"> <span><b>Ogni 3 giorni</b>: «riepilogo dei 3 giorni precedenti», con quello che è emerso in quei giorni e quello ancora aperto da prima</span></label>
+          <label class="spunta" style="display:flex;gap:6px;margin-top:6px"><input type="checkbox" id="rr-giorno"> <span><b>Ogni giorno</b>: solo le novità del giorno precedente (nel giorno del riepilogo di 3 giorni parte solo quello)</span></label>
+          <label class="spunta" style="display:flex;gap:6px;margin-top:6px"><input type="checkbox" id="rr-reale"> <span><b>Invio diretto ai referenti</b> (toglie la modalità di prova): senza la spunta le email vanno solo all'indirizzo di prova</span></label>
+          <div class="riga" style="margin-top:10px;align-items:center"><button type="submit">Salva</button><span class="muted small" id="esito-rr" aria-live="polite"></span></div>
+        </form>
+        <div class="errore" id="errore-rr" role="alert" hidden style="margin-top:8px"></div>
+        <div class="scroll" style="margin-top:8px"><table id="invii-rr" style="min-width:600px"></table></div>
         <h3>Storico esecuzioni</h3>
         <div class="riga" style="margin-bottom:8px"><label>Attività <select id="f-attivita"><option value="">Tutte</option></select></label><label class="spunta"><input type="checkbox" id="f-problemi"> solo con avvisi o errori</label></div>
         <div class="scroll"><table id="storico" style="min-width:640px"></table></div>
@@ -148,9 +159,9 @@
     const mioNome = (io || "").split("@")[0].toLowerCase();
     $("tabella-utenti").innerHTML = `<thead><tr><th>Nome utente</th><th>Email</th><th>Ruolo</th><th>Aggiunto il</th><th>Ultimo accesso</th><th></th></tr></thead><tbody>` + utenti.map(u => `<tr>
       <td>${esc(u.username)}${u.username === mioNome ? ` <span class="muted2">(tu)</span>` : ""}</td><td>${esc(u.email || `${u.username}@cnr.it`)}</td>
-      <td>${u.iniziale ? "Amministratore (dalla configurazione)" : `<select data-ruolo="${esc(u.username)}" aria-label="Ruolo"><option value="lettura"${u.ruolo === "lettura" ? " selected" : ""}>Lettura (solo i bandi di cui è RdP)</option><option value="segreteria"${u.ruolo === "segreteria" ? " selected" : ""}>Segreteria (tutti i bandi, punteggi solo dove è RdP)</option><option value="dirigente"${u.ruolo === "dirigente" ? " selected" : ""}>Dirigente ufficio (tutti i bandi)</option><option value="amministratore"${u.ruolo === "amministratore" ? " selected" : ""}>Amministratore</option></select>`}</td>
+      <td>${u.iniziale ? "Amministratore (dalla configurazione)" : `<select data-ruolo="${esc(u.username)}" aria-label="Ruolo"><option value="lettura"${u.ruolo === "lettura" ? " selected" : ""}>Lettura (solo i bandi di cui è RdP)</option><option value="segreteria"${u.ruolo === "segreteria" ? " selected" : ""}>Segreteria (tutti i bandi, punteggi solo dove è RdP)</option><option value="dirigente"${u.ruolo === "dirigente" ? " selected" : ""}>Dirigente ufficio (tutti i bandi)</option><option value="supporto"${u.ruolo === "supporto" ? " selected" : ""}>Supporto monitoraggio (come l'amministratore, senza impostazioni)</option><option value="amministratore"${u.ruolo === "amministratore" ? " selected" : ""}>Amministratore</option></select>`}</td>
       <td>${ora(u.aggiunto_il)}${u.aggiunto_da ? `<div class="muted2 small">${esc(u.aggiunto_da)}</div>` : ""}</td><td>${ora(u.ultimo_accesso) || `<span class="muted2">mai</span>`}</td>
-      <td style="white-space:nowrap">${["lettura", "segreteria", "dirigente"].includes(u.ruolo) && !u.iniziale && u.username !== mioNome ? `<button type="button" class="piccolo" data-vedi="${esc(u.username)}" title="Vedi il sito con le sue regole, in sola visualizzazione">Vedi come</button> ` : ""}<button type="button" class="piccolo" data-copia="${esc(u.link)}">Copia link</button> <button type="button" class="piccolo" data-invia="${esc(u.username)}" data-email="${esc(u.email || `${u.username}@cnr.it`)}">Invia email</button>
+      <td style="white-space:nowrap">${["lettura", "segreteria", "dirigente", "supporto"].includes(u.ruolo) && !u.iniziale && u.username !== mioNome ? `<button type="button" class="piccolo" data-vedi="${esc(u.username)}" title="Vedi il sito con le sue regole, in sola visualizzazione">Vedi come</button> ` : ""}<button type="button" class="piccolo" data-copia="${esc(u.link)}">Copia link</button> <button type="button" class="piccolo" data-invia="${esc(u.username)}" data-email="${esc(u.email || `${u.username}@cnr.it`)}">Invia email</button>
         ${u.iniziale || u.username === mioNome ? "" : `<button type="button" class="piccolo" data-togli="${esc(u.username)}">Rimuovi</button>`}</td></tr>`).join("") + `</tbody>`;
     $("registro").innerHTML = `<thead><tr><th>Quando</th><th>Chi</th><th>Modifica</th></tr></thead><tbody>` + (registro.map(r => `<tr><td>${ora(r.quando)}</td><td>${esc(r.autore)}</td><td>${r.azione === "togli" ? `Tolto ${esc(r.username)}` : r.azione === "link_accesso" ? `Link di accesso a ${esc(r.username)}` : r.azione === "invito_accesso" ? `Email con il link di accesso a ${esc(r.username)}` : r.azione === "anteprima" ? `Anteprima del sito come ${esc(r.username)}` : r.azione === "anteprima_area" ? `Anteprima dell'area referenti come ${esc(r.username)}` : r.azione === "profilo" ? `Profili dei coordinatori: ${esc(r.username)}` : `${esc(r.username)}: ${esc(r.ruolo)}`}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">Nessuna modifica</td></tr>`) + `</tbody>`;
     document.querySelectorAll("[data-ruolo]").forEach(s => s.onchange = () => imposta(s.dataset.ruolo, s.value));
@@ -281,6 +292,7 @@
   function mostraScorrimenti(d) {
     if (document.activeElement?.id !== "scorrimenti-cc") $("scorrimenti-cc").value = d.copia.join(", ");
     if (document.activeElement?.id !== "scorrimenti-interni") $("scorrimenti-interni").value = d.interni.join("\n");
+    $("scorrimenti-reale").checked = !!d.reale;
     $("avvisi-scorrimenti").innerHTML = `<thead><tr><th>Data</th><th>Bando</th><th>Scorrimento</th><th>Destinatari</th><th>Esito</th></tr></thead><tbody>` + (d.avvisi.map(a => `<tr>
       <td style="white-space:nowrap">${ora(a.quando)}</td><td>${esc(a.chiave)}</td>
       <td class="small">${esc(dataIt(a.data))}${a.protocollo ? ` · prot. ${esc(a.protocollo)}` : ""}${a.url_urp ? ` · <a href="${esc(a.url_urp)}" target="_blank" rel="noopener noreferrer">URP ↗</a>` : ""}</td>
@@ -290,10 +302,26 @@
   }
   $("modulo-scorrimenti").onsubmit = async (e) => {
     e.preventDefault();
-    try { errore("errore-scorrimenti"); mostraScorrimenti(await chiama("/api/impostazioni/avvisi-scorrimenti", json("PUT", { copia: $("scorrimenti-cc").value, interni: $("scorrimenti-interni").value }))); $("esito-scorrimenti").textContent = "Salvato."; }
+    try { errore("errore-scorrimenti"); mostraScorrimenti(await chiama("/api/impostazioni/avvisi-scorrimenti", json("PUT", { copia: $("scorrimenti-cc").value, interni: $("scorrimenti-interni").value, reale: $("scorrimenti-reale").checked }))); $("esito-scorrimenti").textContent = "Salvato."; }
     catch (err) { errore("errore-scorrimenti", err.message); }
   };
   chiama("/api/impostazioni/avvisi-scorrimenti").then(mostraScorrimenti).catch(e => errore("errore-scorrimenti", e.message));
+
+  // --- riepilogo dei bandi da aggiornare ai referenti (richiesta del 2026-12-14)
+  function mostraRiepilogoReferenti(d) {
+    $("rr-tre").checked = d.tre_giorni; $("rr-giorno").checked = d.giornaliero; $("rr-reale").checked = d.reale;
+    $("invii-rr").innerHTML = `<thead><tr><th>Data</th><th>Riepilogo</th><th>Referente</th><th>Bandi</th><th>Esito</th></tr></thead><tbody>` + (d.invii.map(a => `<tr>
+      <td style="white-space:nowrap">${ora(a.quando)}</td><td>${a.tipo === "tre_giorni" ? "3 giorni" : "giornaliero"}</td><td class="small">${esc(a.email)}</td>
+      <td>${a.bandi}${a.nuove ? ` <span class="muted small">(${a.nuove} novità)</span>` : ""}</td>
+      <td><span class="pillola ${(ESITI_AVVISO[a.esito] || ["p-na"])[0]}">${(ESITI_AVVISO[a.esito] || [0, a.esito])[1]}</span>${a.messaggio ? `<div class="muted small">${esc(a.messaggio)}</div>` : ""}</td></tr>`).join("")
+      || `<tr><td colspan="5" class="muted">Nessun riepilogo inviato.</td></tr>`) + `</tbody>`;
+  }
+  $("modulo-riepilogo-referenti").onsubmit = async (e) => {
+    e.preventDefault();
+    try { errore("errore-rr"); mostraRiepilogoReferenti(await chiama("/api/impostazioni/riepilogo-referenti", json("PUT", { tre_giorni: $("rr-tre").checked, giornaliero: $("rr-giorno").checked, reale: $("rr-reale").checked }))); $("esito-rr").textContent = "Salvato."; }
+    catch (err) { errore("errore-rr", err.message); }
+  };
+  chiama("/api/impostazioni/riepilogo-referenti").then(mostraRiepilogoReferenti).catch(e => errore("errore-rr", e.message));
 
   // --- programma protocollo (spec 010): PC che comunicano, abilitazione, chiavi
   const STATI_PC = { in_attesa: ["p-warn", "in attesa di abilitazione"], abilitato: ["p-ok", "abilitato"], disabilitato: ["p-na", "disabilitato"] };

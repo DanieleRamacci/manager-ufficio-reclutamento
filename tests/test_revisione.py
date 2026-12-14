@@ -134,3 +134,30 @@ def test_estrazione_mobilita_a_parte_e_nel_foglio_mobilita(ambiente, db):  # noq
     cognomi = lambda foglio: [c.value for c in wb[foglio]["G"][2:]]  # noqa: E731  (colonna Cognome)
     assert "Mobile" in cognomi("Graduatorie mobilità") and "Mobile" not in cognomi("Graduatorie pubblicate")
     assert "Concorso" in cognomi("Graduatorie pubblicate")
+
+
+def test_supporto_monitoraggio_lavora_come_amministratore_senza_impostazioni(ambiente, db):  # noqa: F811
+    """Richiesta dell'utente del 2026-12-14: il supporto monitoraggio vede e fa tutto sui monitoraggi, segnala anomalie alla
+    segreteria (che le vede), ma non gestisce utenti né impostazioni."""
+    admin, mese, _ = _mese_con_rdp(ambiente, db)
+    assert admin.post("/api/utenti", json={"username": "paolo.supporto", "ruolo": "supporto"}).status_code == 200
+    sup = ambiente("paolo.supporto")
+    assert sup.get(f"/api/monitoraggi/{mese}/riepilogo").status_code == 200
+    r = sup.get(f"/api/monitoraggi/{mese}/file-compilati")
+    assert r.status_code == 200 and r.headers["Cache-Control"] == "no-store" and "conteggi" in r.get_json()
+    assert sup.get("/api/punteggi").status_code != 403  # entra (400: mancano i parametri)
+    assert sup.get("/api/menu").get_json()["ruolo"] == "supporto"
+    # niente utenti e impostazioni
+    assert sup.get("/api/utenti").status_code == 403
+    assert sup.post("/api/utenti", json={"username": "x.y", "ruolo": "amministratore"}).status_code == 403
+    assert sup.get("/api/impostazioni/posta").status_code == 403
+    # anomalia segnalata dal supporto, vista e risolta dalla segreteria
+    assert sup.post("/api/segreteria/anomalie", json={"numero_bando": "367.479", "mese": mese, "nota": "data sbagliata"}).status_code == 200
+    admin.post("/api/utenti", json={"username": "sara.segreteria", "ruolo": "segreteria"})
+    seg = ambiente("sara.segreteria")
+    lista = seg.get("/api/segreteria/anomalie").get_json()
+    assert lista["aperte"] == 1 and lista["anomalie"][0]["creata_da"] == "paolo.supporto"
+    assert seg.put(f"/api/segreteria/anomalie/{lista['anomalie'][0]['id']}", json={"stato": "risolta", "risposta": "fatto"}).status_code == 200
+    assert sup.get(f"/api/segreteria/anomalie?mese={mese}").get_json()["anomalie"][0]["stato"] == "risolta"
+    admin.post("/api/utenti", json={"username": "dino.dirigente", "ruolo": "dirigente"})
+    assert ambiente("dino.dirigente").get("/api/segreteria/anomalie").status_code == 403

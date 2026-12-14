@@ -12,8 +12,14 @@ from flask import jsonify, redirect, request, session
 
 from . import config, db, posta
 
-AMMINISTRATORE, DIRIGENTE, SEGRETERIA, LETTURA = "amministratore", "dirigente", "segreteria", "lettura"
-RUOLI = (AMMINISTRATORE, DIRIGENTE, SEGRETERIA, LETTURA)
+AMMINISTRATORE, SUPPORTO, DIRIGENTE, SEGRETERIA, LETTURA = "amministratore", "supporto", "dirigente", "segreteria", "lettura"
+RUOLI = (AMMINISTRATORE, SUPPORTO, DIRIGENTE, SEGRETERIA, LETTURA)
+# Supporto monitoraggio (richiesta dell'utente del 2026-12-14): lavora al fianco della segreteria e fa quello che fa
+# l'amministratore sui monitoraggi (vede tutto, punteggi compresi; apre e modifica i monitoraggi; invia le comunicazioni
+# con il proprio nome come mittente; segnala anomalie alla segreteria). Non gestisce utenti né impostazioni.
+OPERATORI = (AMMINISTRATORE, SUPPORTO)
+RISERVATI_AMMINISTRATORE = ("/monitoraggio/impostazioni", "/monitoraggio/utenti", "/api/impostazioni/", "/api/utenti", "/api/coordinatori",
+                            "/api/profili-coordinati/", "/api/run")
 PAGINA_CONSULTAZIONE = "/monitoraggio/consulta/stato"
 # chi non è amministratore vede solo la consultazione (decisione dell'utente del 2026-11-11)
 PERCORSI_CONSULTAZIONE = ("/monitoraggio/consulta/", "/api/consulta/", "/api/menu", "/monitoraggio/menu.js", "/monitoraggio/app.css",
@@ -232,6 +238,15 @@ def referente_attivo(emails: set[str]) -> bool:
         conn.close()
 
 
+def riservato_amministratore(percorso: str) -> bool:
+    return any(percorso.startswith(p) for p in RISERVATI_AMMINISTRATORE)
+
+
+def nome_leggibile(nome: str | None) -> str:
+    """«mario.de.rossi» -> «Mario De Rossi»: il nome da mostrare come mittente delle email."""
+    return " ".join(p[:1].upper() + p[1:] for p in normalizza(nome).replace("_", ".").split(".") if p)
+
+
 def _consentito(percorso: str, ruolo: str | None = None) -> bool:
     percorsi = PERCORSI_CONSULTAZIONE + (PERCORSI_SEGRETERIA if ruolo == SEGRETERIA else ())
     return percorso == "/" or any(percorso.startswith(p) or percorso == p.rstrip("/") for p in percorsi)
@@ -262,7 +277,9 @@ def protezioni(base, uscita=None):
                     uscita()
                 session.clear()
                 return _rifiuta("Non risulti responsabile del procedimento (RdP) di nessun bando: l'accesso non è consentito.")
-            if attuale != AMMINISTRATORE and not _consentito(request.path, attuale):
+            if attuale == SUPPORTO and riservato_amministratore(request.path):
+                return _rifiuta("Questa parte è riservata agli amministratori.")
+            if attuale not in OPERATORI and not _consentito(request.path, attuale):
                 if request.method == "GET" and not request.path.startswith("/api/"):
                     return redirect(_pagina_consultazione_per(request.path))
                 return jsonify({"error": "Operazione riservata agli amministratori"}), 403
@@ -272,7 +289,8 @@ def protezioni(base, uscita=None):
     def solo_admin(fn):
         @wraps(fn)
         def _controllo(*args, **kwargs):
-            if ruolo_corrente() != AMMINISTRATORE:
+            attuale = ruolo_corrente()
+            if attuale != AMMINISTRATORE and not (attuale == SUPPORTO and not riservato_amministratore(request.path)):
                 if request.method == "GET" and not request.path.startswith("/api/"):  # link aperto nel browser
                     return ('<!doctype html><html lang="it"><meta charset="utf-8"><title>Pagina riservata</title>'
                             '<p>Questa pagina è riservata agli amministratori. <a href="/monitoraggio">Vai al monitoraggio</a></p></html>'), 403

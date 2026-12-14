@@ -367,4 +367,11 @@ def raccogli(conn, fonte: str, *, client=None, modalita: str = "manuale", avviat
     if fonte == "urp" and config.controllo_pdf():
         from .accessibilita import controlla_documenti, documenti_da_valutare
         controlla_documenti(conn, sorted({*da_controllare, *documenti_da_valutare(conn)}))
+    if fonte == "urp" and config.controllo_pdf():  # la struttura di assegnazione dai provvedimenti di scorrimento nuovi
+        from . import strutture
+        strutture.aggiorna(conn, config.monitoraggio_dal().isoformat())
+        try:  # l'elenco ufficiale delle strutture CNR per la conferma dei referenti, una volta al mese (spec 014)
+            strutture.aggiorna_elenco_cnr(conn)
+        except Exception:
+            log.exception("Elenco delle strutture CNR non aggiornato")
     return riepilogo(conn, raccolta_id)

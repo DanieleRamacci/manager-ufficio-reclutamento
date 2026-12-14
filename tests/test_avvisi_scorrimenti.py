@@ -24,7 +24,7 @@ def ambiente(db, monkeypatch):
     def invia(destinatari, oggetto, corpo, cc=None, **k):
         if "errore@cnr.it" in destinatari:
             raise posta.PostaErrore("Il server di posta non ha accettato l'email")
-        inviati.append({"a": destinatari, "oggetto": oggetto, "corpo": corpo, "cc": cc})
+        inviati.append({"a": destinatari, "oggetto": oggetto, "corpo": corpo, "cc": cc, "modo": k.get("modo")})
         return False
     monkeypatch.setattr(posta, "invia", invia)
     av.salva({"interni": "anna@cnr.it\nerrore@cnr.it"}, "admin")
@@ -51,7 +51,9 @@ def test_nuovo_scorrimento_avvisa_gli_rdp_dell_ufficio_una_volta(ambiente):
     assert e["a"] == ["anna@cnr.it"] and e["cc"] == ["segreteria@cnr.it"]  # l'RdP esterno no
     assert "dal file di riepilogo della segreteria e da URP la pubblicazione di uno scorrimento" in e["corpo"]
     assert URL in e["corpo"] and "380.12" in e["oggetto"] and "10/11/2026" in e["corpo"] and "prot. 0012345" in e["corpo"]
-    assert "Se lo scorrimento non vi è stato notificato" in e["corpo"] and "richiedere il provvedimento di scorrimento" in e["corpo"]
+    assert "Se lo scorrimento non vi è stato notificato" in e["corpo"] and "richiedete il provvedimento" in e["corpo"]
+    assert "aggiornare Selezioni Online" in e["corpo"]  # la richiesta è di aggiornare (2026-12-14)
+    assert e["modo"] == "prova"  # senza la spunta «invio diretto»
     assert "difformità" not in e["corpo"].lower()  # le difformità restano nell'email manuale
     r["note"] = ["altra difformità"]
     for _ in range(3):
@@ -115,3 +117,17 @@ def test_elenco_dell_ufficio_rifiuta_indirizzi_non_validi(db):
 def test_attivita_disattivata_finche_non_la_si_attiva(db):
     voce = next(a for a in attivita.elenco() if a["chiave"] == "scorrimenti")
     assert voce["attiva"] is False
+
+
+def test_spunta_invio_diretto(ambiente):
+    righe, inviati = ambiente
+    av.esegui()  # attivazione
+    av.salva({"reale": True}, "admin")
+    assert av.stato()["reale"] is True
+    righe.append(_scorrimento())
+    av.esegui()
+    assert inviati[0]["modo"] == "diretto"
+
+
+def test_scorrimenti_alle_8(db):
+    assert {a["chiave"]: a["orario"] for a in attivita.elenco()}["scorrimenti"] == "08:00"

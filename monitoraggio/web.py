@@ -461,7 +461,7 @@ def crea_blueprint(protezione=lambda f: f, utente_corrente=lambda: None,
     @protezione
     def api_menu():
         ruolo = ruolo_corrente()
-        gruppi = [{**g, "voci": [v for v in g["voci"] if not v["solo_admin"] or ruolo == "amministratore"]}
+        gruppi = [{**g, "voci": [v for v in g["voci"] if not v["solo_admin"] or ruolo in ("amministratore", "supporto")]}
                   for g in menu(pagine_disponibili)]
         conn = _conn()
         try:
@@ -564,7 +564,7 @@ def crea_blueprint(protezione=lambda f: f, utente_corrente=lambda: None,
     @bp.post("/api/segreteria/carica")
     @protezione
     def api_segreteria_carica():
-        if ruolo_corrente() not in ("amministratore", "segreteria"):  # la segreteria carica i propri file
+        if ruolo_corrente() not in ("amministratore", "supporto", "segreteria"):  # la segreteria (e il supporto) carica i propri file
             return jsonify({"error": "Operazione riservata agli amministratori e alla segreteria"}), 403
         file = request.files.get("file")
         if not file or not file.filename:
@@ -586,7 +586,7 @@ def crea_blueprint(protezione=lambda f: f, utente_corrente=lambda: None,
 
     # --- spec 010: protocolli dalle email di Titulus («Documenti in uscita protocollo» nella pagina della segreteria)
     def _puo_decidere():
-        return ruolo_corrente() in ("amministratore", "segreteria")
+        return ruolo_corrente() in ("amministratore", "supporto", "segreteria")
 
     @bp.get("/api/segreteria/protocollo")
     @protezione
@@ -771,6 +771,54 @@ def crea_blueprint(protezione=lambda f: f, utente_corrente=lambda: None,
             risposta = jsonify(r)
             risposta.headers["Cache-Control"] = "no-store"  # contiene nominativi
             return risposta
+        finally:
+            conn.close()
+
+    # --- anomalie segnalate alla segreteria su un bando (richiesta dell'utente del 2026-12-14)
+    @bp.get("/api/segreteria/anomalie")
+    @protezione
+    def api_anomalie():
+        if not _puo_decidere():
+            return jsonify({"error": "Riservato agli amministratori, al supporto e alla segreteria"}), 403
+        from . import anomalie, mensile
+        conn = _conn()
+        try:
+            mese = request.args.get("mese") or None
+            bandi = None
+            if mese and mensile.mese_valido(mese):
+                m = mensile.leggi(conn, mese)
+                bandi = {r["numero_bando"] for r in comunicazioni.righe_mese(conn, m)} if m else set()
+            return jsonify({"anomalie": anomalie.elenco(conn, request.args.get("stato") or None, mese, bandi), "aperte": anomalie.aperte(conn)})
+        finally:
+            conn.close()
+
+    @bp.post("/api/segreteria/anomalie")
+    @protezione
+    def api_anomalia_nuova():
+        if not _puo_decidere():
+            return jsonify({"error": "Riservato agli amministratori, al supporto e alla segreteria"}), 403
+        from . import anomalie
+        conn = _conn()
+        try:
+            return jsonify({"ok": True, "id": anomalie.crea(conn, request.get_json(silent=True) or {}, utente_corrente())})
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        finally:
+            conn.close()
+
+    @bp.put("/api/segreteria/anomalie/<int:id_anomalia>")
+    @protezione
+    def api_anomalia_aggiorna(id_anomalia: int):
+        if not _puo_decidere():
+            return jsonify({"error": "Riservato agli amministratori, al supporto e alla segreteria"}), 403
+        from . import anomalie
+        conn = _conn()
+        try:
+            if not anomalie.aggiorna(conn, id_anomalia, request.get_json(silent=True) or {}, utente_corrente()):
+                return jsonify({"error": "Anomalia non trovata"}), 404
+            return jsonify({"ok": True})
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
         finally:
             conn.close()
 

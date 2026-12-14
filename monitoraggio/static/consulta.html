@@ -233,8 +233,9 @@
       ${chiuso ? `<p class="muted small">Dati salvati alla chiusura del monitoraggio.</p>` : `<p class="muted small" style="margin:4px 0 0">Dati aggiornati a: ${dati.aggiornamenti.map(f => `${esc(f.nome)} ${esc(ora(f.aggiornata_il) || "nessun dato")}`).join(" · ")}. Una correzione fatta ora compare dopo il prossimo aggiornamento.</p>`}
       ${dati.in_attesa.length ? `<div class="avviso" style="margin-top:8px">Aggiornamento in corso (${dati.in_attesa.map(esc).join(", ")}): le difformità saranno visibili quando sarà concluso.</div>` : ""}
       ${bloccoFileERevisione()}
-      <div class="schede" role="tablist" aria-label="Tipi di atto">${schede.map(([k, t, n, d]) => `<button type="button" role="tab" data-mese-scheda="${k}" aria-selected="${filtri.schedaMese === k}">${t} (${n})${d ? ` <span class="numero-ko">${d}</span>` : ""}</button>`).join("")}</div></section>
-      <section>${barraFiltri(v)}<div id="tabella"></div></section>`;
+      <div class="schede" role="tablist" aria-label="Tipi di atto">${schede.map(([k, t, n, d]) => `<button type="button" role="tab" data-mese-scheda="${k}" aria-selected="${filtri.schedaMese === k}">${t} (${n})${d ? ` <span class="numero-ko">${d}</span>` : ""}</button>`).join("")}
+        ${v.senza_bandi ? "" : `<button type="button" role="tab" data-mese-scheda="file" aria-selected="${filtri.schedaMese === "file"}">File da inviare${v.tutto && v.punteggi ? "" : " e conferme"}</button>`}</div></section>
+      ${filtri.schedaMese === "file" ? `<section id="file-da-inviare"><p class="muted">Caricamento dei file…</p></section>` : `<section>${barraFiltri(v)}<div id="tabella"></div></section>`}`;
     const tabella = () => {
       let base = dati.righe;
       if (filtri.schedaMese === "tutti") base = dati.righe;
@@ -257,7 +258,39 @@
     };
     if ($("mese-monitoraggio")) $("mese-monitoraggio").onchange = e => { location.href = `${BASE}/monitoraggi/${encodeURIComponent(e.target.value)}`; };
     document.querySelectorAll("[data-mese-scheda]").forEach(b => b.onclick = () => { filtri.schedaMese = b.dataset.meseScheda; disegnaMese(); });
+    if (filtri.schedaMese === "file") { fileDaInviare(); return; }
     collegaFiltri(tabella); tabella();
+  }
+  // spec 014: i due file che si inviano, come tabelle; il referente conferma le righe dei suoi bandi (e la sede degli scorrimenti)
+  let fileScelto = "scorrimenti", elencoStrutture = null;
+  const memoriaFile = { scorrimenti: {}, graduatorie: {} };
+  async function fileDaInviare() {
+    const radice = $("file-da-inviare"), v = dati.visitatore;
+    let f;
+    try { f = await chiama(`${API}/monitoraggi/${encodeURIComponent(dati.mese)}/file`); }
+    catch (err) { radice.innerHTML = `<div class="errore">${esc(err.message)}</div>`; return; }
+    if (!f.file) { radice.innerHTML = `<p class="muted">Nessun bando da mostrare.</p>`; return; }
+    const c = f.conteggi_conferme || {}, ufficio = !f.puo_confermare && v.tutto && v.punteggi;
+    const testa = f.puo_confermare
+      ? `<p class="small" style="margin-top:0">Controllate le righe dei vostri bandi (in azzurro) e premete <b>Confermo</b>: accanto alla riga compare il vostro nome. Basta la conferma di uno degli RdP del bando. Negli scorrimenti la <b>sede di assegnazione</b> è letta dal provvedimento su URP: se non è giusta usate <b>Cambia</b>.
+         Se un dato è sbagliato (data, protocollo, nominativo) correggetelo su Selezioni Online: il file si aggiorna al prossimo aggiornamento e la conferma va rifatta.</p>
+         <div class="kpi"><div><b>${c.mie_confermate ?? 0} / ${c.mie ?? 0}</b><span>righe dei tuoi bandi confermate</span></div><div><b>${c.confermate ?? 0} / ${c.righe ?? 0}</b><span>confermate in tutto il file</span></div></div>`
+      : `<p class="muted small" style="margin-top:0">${ufficio ? `Conferme dei referenti: ${c.confermate ?? 0} righe su ${c.righe ?? 0}.` : "Righe dei file del monitoraggio; i dati personali si vedono solo sui tuoi bandi."}${v.anteprima ? " Anteprima: i pulsanti non registrano nulla." : ""}</p>`;
+    radice.innerHTML = `<h2>File da inviare ${f.stato === "chiuso" ? `<span class="pillola p-na">monitoraggio chiuso</span>` : ""}</h2>${testa}
+      <div class="schede" role="tablist" style="margin:8px 0">${[["scorrimenti", "Scorrimenti"], ["graduatorie", "Graduatorie e bandi"]].map(([k, t]) =>
+        `<button type="button" role="tab" data-file="${k}" aria-selected="${fileScelto === k}">${t}</button>`).join("")}</div><div id="vista-file"></div>`;
+    radice.querySelectorAll("[data-file]").forEach(b => b.onclick = () => { fileScelto = b.dataset.file; fileDaInviare(); });
+    const invia = async (url, corpo) => {
+      const sopra = window.scrollY;
+      try { await chiama(url, json("POST", { file: fileScelto, ...corpo })); toast("Fatto"); await fileDaInviare(); window.scrollTo(0, sopra); }
+      catch (err) { toast(err.message); await fileDaInviare(); window.scrollTo(0, sopra); }
+    };
+    App.vistaExcel($("vista-file"), f.file[fileScelto], "f", {
+      memoria: memoriaFile[fileScelto], conferme: true, puoConfermare: f.puo_confermare && f.stato !== "chiuso", referente: f.puo_confermare,
+      conferma: (x, extra) => invia(`${API}/monitoraggi/${encodeURIComponent(dati.mese)}/conferma`, { chiave: x.chiave, ...extra }),
+      annulla: (x) => invia(`${API}/monitoraggi/${encodeURIComponent(dati.mese)}/conferma/annulla`, { chiave: x.chiave }),
+      strutture: async () => elencoStrutture || (elencoStrutture = (await chiama(`${API}/strutture`)).strutture),
+    });
   }
   // nel monitoraggio la sotto-riga ha le colonne: … Difformità | RdP | Comunicazione | Punteggi
   function sottoRigheMese(r) {
