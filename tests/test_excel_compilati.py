@@ -290,3 +290,42 @@ def test_segreteria_vede_le_anomalie_e_l_ufficio_lo_stato(ambiente, db):  # noqa
     assert r.status_code == 200 and "no-store" in r.headers["Cache-Control"]
     c = r.get_json()["controlli"]
     assert set(c) == {"scorrimenti", "graduatorie"} and any("Verdi Inventato" in p for x in c["graduatorie"] for p in x["problemi"])
+
+
+def test_contatori_contano_i_rilievi_aperti_del_registro(db):
+    """Il pallino della scheda conta le righe con rilievi aperti, compresi quelli che stanno solo nel registro
+    (per esempio i problemi per persona degli scorrimenti): prima la colonna li mostrava e il contatore no."""
+    from monitoraggio import comunicazioni, difformita
+    m = _monitoraggio(db)
+    estrazione_sol.salva(db, m["mese"], "Punteggi.xlsx", estrazione_sol.leggi(_file([
+        _candidato("367.601 FA ISTC", PROFILO, "Nome", "80", "1", protocollo="0470001", data="05/11/2026", esito="I")])), "admin")
+    difformita.sincronizza(db, m["mese"])
+    righe = comunicazioni.righe_mese(db, m)
+    difformita.registro_per_righe(db, m["mese"], righe)
+    r = next(r for r in righe if r["atto"] == "scorrimento" and r.get("protocollo") == "488200")
+    assert any(not v["risolto"] for v in r["registro"]["rilievi"]) and r["con_difformita"]
+    assert comunicazioni.conteggi(righe)["difformita"] >= 1
+
+
+def test_graduatoria_da_sol_chi_non_ha_il_protocollo_non_e_in_graduatoria(db):
+    """Come il 367.517 a novembre 2026: letti da SOL 24 candidati, 7 con il protocollo della graduatoria (quelli dell'atto e del
+    file della segreteria), gli altri senza. Questi non sono entrati in graduatoria: niente anomalia, ma restano nel file."""
+    from monitoraggio import punteggi
+    m = _monitoraggio(db)
+    sid = db.execute("SELECT id FROM scheda WHERE fonte = 'sol'").fetchone()["id"]
+
+    def c(cognome, pos, prot):
+        return {"cognome": cognome, "nome": "Inventato", "totale_punteggio": 80, "graduatoria": pos, "esito": "V" if prot else None,
+                "numero_protocollo_graduatoria": prot, "data_protocollo_graduatoria": "2026-11-05" if prot else None}
+    db.execute("INSERT INTO candidati_sol (scheda_id, verificato_il, candidati) VALUES (?, '2099-01-01T10:00', ?)",
+               (sid, json.dumps([c("Nome", 1, "0470001"), c("Escluso", 2, None), c("Altro", 3, None)])))
+    punteggi.dimentica_candidati()
+    fogli, _, controlli = excel_compilati.graduatorie_del_mese(db, m, set())
+    problemi = {x["protocollo"]: x["problemi"] for x in controlli}.get("470001", [])
+    assert not any("candidati su Selezioni Online e" in p or "senza protocollo" in p or "ma non nel file" in p for p in problemi), problemi
+    assert len(fogli["Graduatorie pubblicate"]) == 3  # nel file i dati di SOL, tutti i candidati
+    # se a nessuno è stato messo il protocollo, la graduatoria su SOL è da valorizzare
+    db.execute("UPDATE candidati_sol SET candidati = ?", (json.dumps([c("Nome", 1, None), c("Escluso", 2, None)]),))
+    punteggi.dimentica_candidati()
+    problemi = {x["protocollo"]: x["problemi"] for x in excel_compilati.graduatorie_del_mese(db, m, set())[2]}.get("470001", [])
+    assert any("senza protocollo della graduatoria: da valorizzare" in p for p in problemi), problemi

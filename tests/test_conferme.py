@@ -40,11 +40,12 @@ def test_un_rdp_conferma_e_si_vede_chi(db, mese):
     x = next(x for _, x in _righe_scorrimenti(v) if x["chiave"] == chiave)
     assert x["conferma"]["nome"] == "Anna Rossi" and "Bruno Verdi" in x["rdp"] and "controlli" in v
     assert v["conteggi_conferme"]["confermate"] == 1
-    # solo chi ha confermato può annullare
+    # chi non è RdP del bando non annulla; un altro RdP dello stesso bando sì, e resta scritto chi (richiesta del 2026-12-14)
     with pytest.raises(PermissionError):
-        conferme.annulla(db, mese, {"bruno.verdi@cnr.it"}, {"file": "scorrimenti", "chiave": chiave})
-    conferme.annulla(db, mese, {"anna.rossi@cnr.it"}, {"file": "scorrimenti", "chiave": chiave})
-    assert next(x for _, x in _righe_scorrimenti(conferme.vista(db, mese, None)) if x["chiave"] == chiave)["conferma"] is None
+        conferme.annulla(db, mese, {"altro@cnr.it"}, {"file": "scorrimenti", "chiave": chiave})
+    conferme.annulla(db, mese, {"bruno.verdi@cnr.it"}, {"file": "scorrimenti", "chiave": chiave})
+    x = next(x for _, x in _righe_scorrimenti(conferme.vista(db, mese, {"anna.rossi@cnr.it"})) if x["chiave"] == chiave)
+    assert x["conferma"] is None and x["annullata"]["nome"] == "Anna Rossi" and x["annullata"]["da"] == "Bruno Verdi"
 
 
 def test_chi_non_e_rdp_non_conferma_e_non_vede_i_nomi(db, mese):
@@ -128,8 +129,8 @@ def test_scorrimento_confermato_come_subentro_e_manca_qualcosa(db, mese):
     conferme.conferma(db, mese, {"anna.rossi@cnr.it"}, {"file": "scorrimenti", "chiave": scorr["chiave"], "tipologia": "subentro"})
     conferme.conferma(db, mese, {"anna.rossi@cnr.it"}, {"file": "scorrimenti", "chiave": sub["chiave"], "tipologia": "subentro"})
     with pytest.raises(ValueError):  # senza nota no
-        conferme.conferma(db, mese, {"bruno.verdi@cnr.it"}, {"file": "scorrimenti", "chiave": "m|367.601", "esito": "manca"})
-    conferme.conferma(db, mese, {"bruno.verdi@cnr.it"}, {"file": "scorrimenti", "chiave": "m|367.601", "esito": "manca",
+        conferme.conferma(db, mese, {"bruno.verdi@cnr.it"}, {"file": "scorrimenti", "chiave": "m|367.601 FA ISTC", "esito": "manca"})
+    conferme.conferma(db, mese, {"bruno.verdi@cnr.it"}, {"file": "scorrimenti", "chiave": "m|367.601 FA ISTC", "esito": "manca",
                                                          "nota": "manca lo scorrimento prot. 499999 del 28/11"})
     v = conferme.vista(db, mese, None)
     per = {x["chiave"]: x["conferma"] for _, x in _righe_scorrimenti(v)}
@@ -141,9 +142,33 @@ def test_scorrimento_confermato_come_subentro_e_manca_qualcosa(db, mese):
     c = next(x["conferma"] for _, x in _righe_scorrimenti(conferme.vista(db, mese, None)) if x["chiave"] == scorr["chiave"])
     assert c["esito"] == "manca" and c["nota"] == "data sbagliata"
     assert conferme.vista(db, mese, {"anna.rossi@cnr.it"})["conteggi_conferme"]["segnalate"] == 1
-    # annulla la segnalazione del bando: solo chi l'ha fatta
+    # annulla la segnalazione del bando: un RdP del bando (anche non chi l'ha fatta), non altri
     id_ = conferme.vista(db, mese, None)["mancanti"][0]["id"]
     with pytest.raises(PermissionError):
-        conferme.annulla(db, mese, {"anna.rossi@cnr.it"}, {"id": id_})
-    conferme.annulla(db, mese, {"bruno.verdi@cnr.it"}, {"id": id_})
+        conferme.annulla(db, mese, {"altro@cnr.it"}, {"id": id_})
+    conferme.annulla(db, mese, {"anna.rossi@cnr.it"}, {"id": id_})
     assert conferme.vista(db, mese, None)["mancanti"] == []
+
+
+def test_rdp_di_un_altra_tematica_dello_stesso_bando_non_conferma(db, mese):
+    """Come il 367.500 a novembre 2026: un bando con più tematiche (schede SOL con codici diversi) ha RdP diversi per tematica.
+    L'RdP di un'altra tematica vede le righe in grigio (non sono sue) e non può confermarle."""
+    from tests.test_collegamento import salva, scheda
+    salva(db, "sol", [scheda("sol", "s2", "367.601 FA ALTRA", "367.601", data="2026-05-20")])
+    s2 = db.execute("SELECT id FROM scheda WHERE fonte = 'sol' AND codice_originale = '367.601 FA ALTRA'").fetchone()["id"]
+    db.execute("INSERT INTO referente (scheda_id, chiave, nome, cognome, email, attivo, prima_rilevazione, ultima_rilevazione) "
+               "VALUES (?, 'c', 'Carla', 'Bianchi', 'carla.bianchi@cnr.it', 1, '2026-12-01', '2026-12-01')", (s2,))
+    righe = _righe_scorrimenti(conferme.vista(db, mese, {"carla.bianchi@cnr.it"}))
+    assert righe and all(not x["mia"] and not x["puo"] and "Carla Bianchi" not in x["rdp"] for _, x in righe)
+    assert all(r[4] == "•••" for r, _ in righe)
+    with pytest.raises(PermissionError):
+        conferme.conferma(db, mese, {"carla.bianchi@cnr.it"}, {"file": "scorrimenti", "chiave": righe[0][1]["chiave"], "tipologia": "scorrimento"})
+    # gli RdP della tematica giusta continuano a confermare
+    assert all(x["puo"] for _, x in _righe_scorrimenti(conferme.vista(db, mese, {"anna.rossi@cnr.it"})))
+    # anche «manca un atto» va per codice completo: Carla non segnala per la tematica di Anna, Anna sì e la vede solo lei
+    with pytest.raises(PermissionError):
+        conferme.conferma(db, mese, {"carla.bianchi@cnr.it"}, {"file": "scorrimenti", "chiave": "m|367.601 FA ISTC", "nota": "x", "esito": "manca"})
+    conferme.conferma(db, mese, {"anna.rossi@cnr.it"}, {"file": "scorrimenti", "chiave": "m|367.601 FA ISTC", "nota": "manca il 499999", "esito": "manca"})
+    assert conferme.vista(db, mese, {"carla.bianchi@cnr.it"})["mancanti"] == []
+    assert conferme.vista(db, mese, {"carla.bianchi@cnr.it"})["miei_codici"] == ["367.601 FA ALTRA"]
+    assert [x["codice"] for x in conferme.vista(db, mese, {"anna.rossi@cnr.it"})["mancanti"]] == ["367.601 FA ISTC"]

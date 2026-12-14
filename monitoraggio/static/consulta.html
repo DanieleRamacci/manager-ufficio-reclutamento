@@ -207,13 +207,12 @@
     const [classe, testo] = COMUNICAZIONE[c.stato] || ["p-blu", `${String(c.stato || "").replace(/_/g, " ")}`];
     return `<td><span class="pillola ${classe}">${esc(testo)}</span>${c.quando ? `<div class="muted small">il ${esc(ora(c.quando))}</div>` : ""}</td>`;
   }
-  // spec 011: link ai file del mese su OneDrive e, dopo la revisione, i totali di ciò che risulta e di ciò che c'è nei file
+  // spec 011: dopo la revisione, i totali di ciò che risulta e di ciò che c'è nei file. I link ai file su OneDrive non ci sono più
+  // (richiesta del 2026-12-14): i file li compila il software e i referenti li vedono e confermano nella scheda del riepilogo.
   function bloccoFileERevisione() {
-    const l = dati.file_link, r = dati.revisione;
-    const link = (url, nome) => url ? `<a class="pulsante piccolo" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${nome} ↗</a>` : `<span class="muted small">${nome}: non ancora disponibile</span>`;
-    const file = l && dati.stato !== "chiuso" ? `<div class="riga" style="margin-top:10px;align-items:center"><b class="small">File del monitoraggio su OneDrive:</b> ${link(l.scorrimenti, "File scorrimenti")} ${link(l.graduatorie, "File graduatorie")}</div>` : "";
-    if (!r) return file;
-    return `${file}<div class="card" style="margin-top:12px;padding:12px"><h2 style="margin:0 0 4px">Monitoraggio in revisione</h2>
+    const r = dati.revisione;
+    if (!r) return "";
+    return `<div class="card" style="margin-top:12px;padding:12px"><h2 style="margin:0 0 4px">Monitoraggio in revisione</h2>
       <p class="muted small" style="margin:0 0 8px">Dal ${esc(ora(r.il))}. Per ogni voce: quanti atti risultano a noi e quanti ce ne sono nei file del monitoraggio. Segnalateci eventuali correzioni.</p>
       ${App.tabellaTotali(r.totali, (codice) => `${BASE}/monitoraggi/${encodeURIComponent(dati.mese)}?cerca=${encodeURIComponent(codice)}`)}</div>`;
   }
@@ -235,7 +234,7 @@
       ${chiuso ? `<p class="muted small">Dati salvati alla chiusura del monitoraggio.</p>` : `<p class="muted small" style="margin:4px 0 0">Dati aggiornati a: ${dati.aggiornamenti.map(f => `${esc(f.nome)} ${esc(ora(f.aggiornata_il) || "nessun dato")}`).join(" · ")}. Una correzione fatta ora compare dopo il prossimo aggiornamento.</p>`}
       ${dati.in_attesa.length ? `<div class="avviso" style="margin-top:8px">Aggiornamento in corso (${dati.in_attesa.map(esc).join(", ")}): le difformità saranno visibili quando sarà concluso.</div>` : ""}
       ${bloccoFileERevisione()}
-      <div class="schede" role="tablist" aria-label="Tipi di atto">${schede.map(([k, t, n, d]) => `<button type="button" role="tab" data-mese-scheda="${k}" aria-selected="${filtri.schedaMese === k}">${t} (${n})${d ? ` <span class="numero-ko">${d}</span>` : ""}</button>`).join("")}
+      <div class="schede" role="tablist" aria-label="Tipi di atto">${schede.map(([k, t, n, d]) => `<button type="button" role="tab" data-mese-scheda="${k}" aria-selected="${filtri.schedaMese === k}">${t} (${n})${d ? ` <span class="numero-ko" title="${d} ${d === 1 ? "atto" : "atti"} con difformità">${d}</span>` : ""}</button>`).join("")}
         ${v.senza_bandi ? "" : `<button type="button" role="tab" data-mese-scheda="file" aria-selected="${filtri.schedaMese === "file"}">${v.tutto && v.punteggi ? "File da inviare" : "Riepilogo: file da inviare e conferme"}</button>`}</div></section>
       ${filtri.schedaMese === "file" ? `<section id="file-da-inviare"><p class="muted">Caricamento dei file…</p></section>` : `<section>${barraFiltri(v)}<div id="tabella"></div></section>`}`;
     const tabella = () => {
@@ -283,7 +282,7 @@
          ${f.anteprima ? `<p class="small muted">Anteprima: i pulsanti si vedono come li vede il referente, ma non registrano nulla.</p>` : ""}`
       : `<p class="muted small" style="margin-top:0">${ufficio ? `Conferme dei referenti: ${c.confermate ?? 0} righe su ${c.righe ?? 0}.` : "Righe dei file del monitoraggio; i dati personali si vedono solo sui tuoi bandi."}</p>`;
     const mancanti = (f.mancanti || []).length ? `<div class="card" style="padding:8px 12px;margin:8px 0"><b class="small">Atti che mancano nel file (segnalati)</b><ul class="small" style="margin:4px 0 0 18px;padding:0">${f.mancanti.map(x =>
-      `<li>${esc(x.numero_bando)} · ${x.file === "scorrimenti" ? "scorrimento" : "graduatoria"} · ${esc(x.nome)} il ${esc(ora(x.quando))}: ${esc(x.nota || "")}${x.mia && aperto ? ` <button type="button" class="piccolo" data-annulla-manca="${x.id}"${f.anteprima ? " disabled" : ""}>Annulla</button>` : ""}</li>`).join("")}</ul></div>` : "";
+      `<li>${esc(x.codice || x.numero_bando)} · ${x.file === "scorrimenti" ? "scorrimento" : "graduatoria"} · ${esc(x.nome)} il ${esc(ora(x.quando))}: ${esc(x.nota || "")}${(x.mia || f.puo_confermare) && aperto ? ` <button type="button" class="piccolo" data-annulla-manca="${x.id}"${f.anteprima ? " disabled" : ""}${x.mia ? "" : ` title="Resterà scritto che l'hai annullata tu"`}>${x.mia ? "Annulla" : "Annulla la sua segnalazione"}</button>` : ""}</li>`).join("")}</ul></div>` : "";
     radice.innerHTML = `<h2>File da inviare ${f.stato === "chiuso" ? `<span class="pillola p-na">monitoraggio chiuso</span>` : ""}</h2>${testa}${mancanti}
       <div class="schede" role="tablist" style="margin:8px 0">${[["scorrimenti", "Scorrimenti"], ["graduatorie", "Graduatorie e bandi"]].map(([k, t]) =>
         `<button type="button" role="tab" data-file="${k}" aria-selected="${fileScelto === k}">${t}</button>`).join("")}</div><div id="vista-file"></div>`;
@@ -295,7 +294,7 @@
     };
     radice.querySelectorAll("[data-annulla-manca]").forEach(b => b.onclick = () => invia(`${API}/monitoraggi/${encodeURIComponent(dati.mese)}/conferma/annulla`, { id: Number(b.dataset.annullaManca) }));
     if ($("manca-atto")) $("manca-atto").onclick = () => {
-      const bandi = [...new Set(dati.righe.filter(r => (r.come || []).includes("rdp") || !v.tutto).map(r => r.numero_bando).filter(Boolean))].sort();
+      const bandi = f.miei_codici || [];  // il codice completo (numero e tematica): gli RdP dipendono da quello
       const o = App.apriFinestra(`<header><b>Manca un atto nel file</b></header><div class="corpo">
         <label>Bando <select id="ma-bando">${bandi.map(b => `<option>${esc(b)}</option>`).join("")}</select></label>
         <label style="margin-left:10px">Cosa manca <select id="ma-file"><option value="scorrimenti">uno scorrimento</option><option value="graduatorie">una graduatoria</option></select></label>

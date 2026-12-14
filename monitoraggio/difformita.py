@@ -359,6 +359,10 @@ def registro_per_righe(conn, mese: str, righe: list[dict]) -> None:
             usate.add(e["id"])
             voci, badge = _stato_rilievi(e)
             riga["registro"] = {"id": e["id"], "badge": badge, "corretta_il": e["corretta_il"], "rilievi": voci}
+            # conta come «con difformità» anche se ha rilievi del registro ancora aperti (quelli che si vedono nella colonna):
+            # prima i contatori delle schede contavano solo i rilievi calcolati ora (richiesta dell'utente del 2026-12-14)
+            if e["stato"] == APERTA and any(not v["risolto"] for v in voci):
+                riga["con_difformita"] = True
 
 
 def _rdp_per_bando(conn) -> tuple[dict, dict]:

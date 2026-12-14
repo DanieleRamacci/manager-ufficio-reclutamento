@@ -668,6 +668,13 @@ def graduatorie_del_mese(conn, m: dict, mobilita_numeri: set[str]) -> tuple[dict
                                "punteggio": v[i["Totale Punteggi"]], "protocollo": norm_protocollo(str(v[i["Numero Protocollo Graduatoria"]] or "")),
                                "data": data_iso_it(v[i["Data Protocollo Graduatoria"]])}
                               for v in da_verifica if v[i["Graduatoria"]] not in (None, "")]
+            # Come per l'estrazione: in graduatoria chi ha il protocollo della graduatoria; chi non lo ha non è entrato in
+            # graduatoria (resta nel file, in fondo), salvo che sia nel file della segreteria (allora il protocollo va valorizzato
+            # su SOL) o che nessuno lo abbia (graduatoria ancora da valorizzare su SOL). Caso 367.517 del 2026-12-14: 24 su SOL, 7 nell'atto.
+            if any(c["protocollo"] for c in in_graduatoria):
+                nella_segreteria = {verifica_file.nome_chiave(p["nominativo"]) for p in seg}
+                in_graduatoria = [c for c in in_graduatoria
+                                  if c["protocollo"] or verifica_file.nome_chiave(c["nominativo"]) in nella_segreteria]
             righe_file = da_verifica
         else:
             nota.append(f"{_graduatoria_fuori_estrazione(conn, m, estratte, r, prot)}; candidati non disponibili: collegarsi a "

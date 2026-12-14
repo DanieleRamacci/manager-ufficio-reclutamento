@@ -13,6 +13,10 @@
 - La nota «subentro da indicare nel file scorrimenti» è tolta: il subentro lo dice il file della segreteria e lo conferma l'RdP.
 - Nelle pagine dei referenti un banner dice quante righe dei loro bandi devono ancora confermare e porta al riepilogo del monitoraggio.
 - In anteprima i pulsanti si vedono, disattivati.
+- Gli RdP dipendono dal codice completo del bando (numero e tematica): un bando con più tematiche (es. 367.500) ha RdP diversi per tematica e conferma, annulla o segnala solo l'RdP della tematica della riga. Non si ripiega sul numero del bando: se il codice della riga non si riconosce non conferma nessun referente (vale il solo codice su SOL quando il bando ne ha uno). Anche «manca un atto» si segnala per codice completo.
+- Il referente vede tutte le righe del foglio. Le sue righe da confermare sono evidenziate, con «Da confermare» e i pulsanti «✓ Confermo» e «⚠ Manca qualcosa». Le righe degli altri bandi sono in grigio e non si modificano.
+- Nelle schede dei fogli il livello è in numeri romani («PT II»), il numero delle righe è in grigio e un pallino rosso conta le righe ancora da confermare (per il referente, le sue).
+- Un altro RdP dello stesso bando vede chi ha confermato e può annullare la conferma o la segnalazione: resta scritto chi l'ha annullata.
 
 **Dove**: nella pagina del monitoraggio (area referenti e sito), scheda «File da inviare e conferme»; per l'ufficio, colonna «Conferma» nei file mostrati in «Riepilogo e revisione». Codice: `monitoraggio/conferme.py`, rotte in `monitoraggio/consulta.py`, vista in `App.vistaExcel`.
 

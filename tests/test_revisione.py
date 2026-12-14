@@ -79,7 +79,7 @@ def test_estrazione_riepilogo_richiesta_e_revisione(ambiente, db, monkeypatch): 
     # in consultazione: i link ai file e i totali, senza l'elenco e senza nominativi
     admin.put(f"/api/monitoraggi/{mese}", json={"link_scorrimenti": "https://onedrive.example/s.xlsx"})
     c = admin.get(f"/api/consulta/monitoraggi/{mese}").get_json()
-    assert c["file_link"]["scorrimenti"] == "https://onedrive.example/s.xlsx" and c["revisione"]["totali"]["categorie"][1]["totale"]["nei_file"] == 1
+    assert "file_link" not in c and "onedrive" not in str(c) and c["revisione"]["totali"]["categorie"][1]["totale"]["nei_file"] == 1
     assert "da_verificare" not in c and "Rossi" not in str(c["revisione"])
 
 

@@ -165,7 +165,7 @@
             <div><b class="${c.da_inviare ? "rosso" : ""}">${m.fonti_in_attesa.length ? "–" : c.da_inviare}</b><span>Comunicazioni da inviare</span></div><div><b class="verde">${c.inviate}/${c.bandi}</b><span>Comunicazioni inviate${c.da_confermare ? ` · ${c.da_confermare} da confermare` : ""}${c.dubbi ? ` · ${c.dubbi} con data da verificare` : ""}</span></div></div>
         </section>
         <div class="tra">
-          <div class="schede" role="tablist">${SCHEDE.map(([k, t, n, d]) => `<button type="button" role="tab" data-scheda="${k}" aria-selected="${stato.scheda === k}">${t}${n !== null ? ` (${n})` : ""}${d ? ` <span class="numero-ko">${d}</span>` : ""}</button>`).join("")}</div>
+          <div class="schede" role="tablist">${SCHEDE.map(([k, t, n, d]) => `<button type="button" role="tab" data-scheda="${k}" aria-selected="${stato.scheda === k}">${t}${n !== null ? ` (${n})` : ""}${d ? ` <span class="numero-ko" title="${k === "anomalie" ? `${d} anomalie aperte` : k === "segnalazioni" ? `${d} segnalazioni aperte` : `${d} ${d === 1 ? "atto" : "atti"} con difformità`}">${d}</span>` : ""}</button>`).join("")}</div>
           <div id="filtri-atti"></div>
         </div>
         <div id="corpo-scheda" style="display:flex;flex-direction:column;gap:14px"></div>`;
@@ -726,6 +726,8 @@
           <div id="controlli-file"></div></section>
         <section><div class="tra"><h2 style="margin:0">File da inviare</h2>
             <div class="riga"><a class="pulsante primario" id="scarica-scorrimenti-compilato" href="${scarica.scorrimenti}">Scarica scorrimenti</a><a class="pulsante primario" id="scarica-graduatorie-compilato" href="${scarica.graduatorie}">Scarica graduatorie e bandi</a></div></div>
+          <p class="small" style="margin:6px 0 0">Dove caricarli dopo averli scaricati: ${[["scorrimenti", "file scorrimenti"], ["graduatorie", "file graduatorie"]].map(([k, t]) => r.link[k]
+            ? `<a href="${esc(r.link[k])}" target="_blank" rel="noopener noreferrer">${t} su OneDrive ↗</a>` : `<span class="muted">${t}: link non impostato</span>`).join(" · ")} <span class="muted">(i link si cambiano in «File ed email»)</span></p>
           <p class="muted small">Compilati dal software con quello che risulta nel monitoraggio, senza evidenziazioni né note: qui sotto si vedono come si scaricano, foglio per foglio.
             Gli RdP confermano dalla loro pagina ogni scorrimento (dicendo se è scorrimento o subentro, ed eventualmente cambiando la sede di assegnazione, che va nel file al posto di quella letta dal provvedimento) e ogni graduatoria, oppure segnalano che manca qualcosa: la colonna lo mostra con il nome${v.conteggi_conferme ? ` (<b>${v.conteggi_conferme.confermate} confermate e ${v.conteggi_conferme.segnalate} segnalate su ${v.conteggi_conferme.righe}</b>)` : ""}.
             Per graduatorie e bandi la colonna dice anche se sono allineati con il file della segreteria o quali anomalie ci sono${v.conteggi_conferme ? ` (<b>${v.conteggi_conferme.graduatorie_allineate} graduatorie allineate su ${v.conteggi_conferme.graduatorie}</b>)` : ""}.</p>

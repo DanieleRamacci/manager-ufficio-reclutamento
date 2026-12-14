@@ -404,7 +404,14 @@ window.App = (() => {
     // opzioni.memoria: foglio e filtri restano dopo un nuovo disegno della pagina (conferma, annulla)
     const mem = opzioni.memoria || radice;
     let scelto = fogli.find(f => f.nome === mem.foglioScelto) ? mem.foglioScelto : fogli.find(f => f.nome === radice.dataset.foglio) ? radice.dataset.foglio : fogli[0].nome;
-    const filtri = mem._filtri || (mem._filtri = { daConfermare: false, miei: !!opzioni.referente, rdp: "" });
+    // il referente vede tutte le righe: le sue in evidenza, quelle degli altri bandi in grigio (richiesta del 2026-12-14)
+    const filtri = mem._filtri || (mem._filtri = { daConfermare: false, miei: false, rdp: "" });
+    // nelle schede il livello in numeri romani, perché non si confonda con i conteggi: «PT 2 (2)» → «PT II»
+    const ROMANI = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+    const nomeScheda = (n) => n.replace(/\s(\d{1,2})$/, (t, d) => ROMANI[Number(d)] ? ` ${ROMANI[Number(d)]}` : t);
+    // da fare nel foglio: per il referente le sue righe senza risposta, per l'ufficio tutte le righe senza risposta
+    const confermabile = (x) => x && x.prima && (x.n_anomalie === undefined || x.righe_blocco !== undefined);  // non i bandi pubblicati
+    const daFare = (f) => (f.meta || []).filter(x => confermabile(x) && !x.conferma && (!opzioni.referente || x.puo)).length;
     const cella = (v) => v === null || v === undefined ? "" : esc(v);
     // in anteprima i pulsanti si vedono ma non fanno nulla (richiesta del 2026-12-14)
     const off = opzioni.anteprima ? ' disabled title="Disattivato nell\'anteprima"' : "";
@@ -415,20 +422,26 @@ window.App = (() => {
     const esitoConferma = (x) => {
       const c = x.conferma;
       if (!c) return "";
-      const annulla = c.mia && opzioni.puoConfermare ? ` <button type="button" class="piccolo" data-annulla="${esc(x.chiave)}"${off}>Annulla</button>` : "";
+      // anche un altro RdP dello stesso bando può annullare: resta scritto chi l'ha fatto
+      const annulla = (c.mia || x.puo) && opzioni.puoConfermare
+        ? ` <button type="button" class="piccolo" data-annulla="${esc(x.chiave)}"${off} title="${c.mia ? "Annulla la tua risposta" : `Annulla la risposta di ${esc(c.nome)}: resterà scritto che l'hai annullata tu`}">${c.mia ? "Annulla" : "Annulla la sua risposta"}</button>` : "";
       if (c.esito === "manca") return `<div><span class="pillola p-ko" title="${esc(ora(c.quando))}">⚠ manca qualcosa · ${esc(c.nome)}</span>${annulla}${c.nota ? `<div class="small">${esc(c.nota)}</div>` : ""}</div>`;
       const tipo = c.tipologia ? `<div class="small ${c.tipologia_diversa ? "rosso" : "muted"}">${esc(c.tipologia)}${c.tipologia_diversa ? " (diverso dal file della segreteria)" : ""}</div>` : "";
       return `<div><span class="pillola p-ok" title="Confermata il ${esc(ora(c.quando))}">✓ ${esc(c.nome)}</span>${annulla}${tipo}${c.sede_origine === "lista" || c.sede_origine === "mano" ? `<div class="small muted">sede ${c.sede_origine === "mano" ? "scritta a mano" : "cambiata"}</div>` : ""}</div>`;
     };
+    const annullata = (x) => x.annullata ? `<div class="small muted" title="${esc(ora(x.annullata.il))}">risposta di ${esc(x.annullata.nome)} annullata${x.annullata.da && x.annullata.da !== x.annullata.nome ? ` da ${esc(x.annullata.da)}` : ""}</div>` : "";
     const cellaConferma = (x) => {
       if (!x) return "<td></td>";
       if (!x.prima) return `<td class="muted small" title="Stessa graduatoria: vale la prima riga">↑</td>`;
       const st = stato(x);
       if (x.conferma) return `<td style="min-width:170px">${st}${esitoConferma(x)}</td>`;
-      if (opzioni.puoConfermare && x.puo) return `<td style="min-width:170px;white-space:nowrap">${st}<div style="margin-top:3px"><button type="button" class="piccolo primario" data-conferma="${esc(x.chiave)}"${off}>Confermo</button>
-        <button type="button" class="piccolo" data-manca="${esc(x.chiave)}"${off}>Manca qualcosa</button></div></td>`;
+      if (opzioni.puoConfermare && x.puo) return `<td style="min-width:190px;white-space:nowrap">${st}<div class="rosso small" style="font-weight:600">Da confermare</div>
+        <div style="margin-top:3px"><button type="button" class="piccolo primario" data-conferma="${esc(x.chiave)}"${off}>✓ Confermo</button>
+        <button type="button" class="piccolo" data-manca="${esc(x.chiave)}"${off}>⚠ Manca qualcosa</button></div>${annullata(x)}</td>`;
       const bando = x.n_anomalie !== undefined && x.righe_blocco === undefined;  // i bandi pubblicati non si confermano
-      return `<td style="min-width:150px">${st}${bando ? "" : `<div class="muted small" title="${esc((x.rdp || []).join(", "))}">${esc(opzioni.chiConferma ? opzioni.chiConferma(x) : "da confermare")}</div>`}</td>`;
+      const altri = opzioni.referente && !x.mia;
+      return `<td style="min-width:150px">${st}${bando ? "" : `<div class="muted small" title="${esc((x.rdp || []).join(", "))}">${altri
+        ? `non è un tuo bando${(x.rdp || []).length ? ` (RdP: ${esc(x.rdp.join(", "))})` : ""}` : esc(opzioni.chiConferma ? opzioni.chiConferma(x) : "da confermare")}</div>`}${annullata(x)}</td>`;
     };
     const disegna = () => {
       radice.dataset.foglio = scelto; mem.foglioScelto = scelto;
@@ -444,12 +457,16 @@ window.App = (() => {
         const chiaviOk = new Set(meta.filter(x => x && x.prima && passa(x)).map(x => x.chiave));
         if (filtri.daConfermare || filtri.miei || filtri.rdp) righe = righe.filter(([, x]) => x && chiaviOk.has(x.chiave));
       }
-      radice.innerHTML = `<div class="schede" role="tablist" style="margin-bottom:8px">${fogli.map(x => `<button type="button" role="tab" data-foglio-${chiave}="${esc(x.nome)}" aria-selected="${x.nome === scelto}">${esc(x.nome)}${x.nome === "Riepilogo" ? "" : ` (${x.persone ?? x.righe.length})`}</button>`).join("")}</div>
+      radice.innerHTML = `<div class="schede" role="tablist" style="margin-bottom:8px">${fogli.map(x => `<button type="button" role="tab" data-foglio-${chiave}="${esc(x.nome)}" aria-selected="${x.nome === scelto}"${opzioni.conferme && daFare(x) ? ' class="scheda-da-fare"' : ""}>${esc(nomeScheda(x.nome))}${x.nome === "Riepilogo" ? ""
+        : ` <span class="muted small" title="Righe nel foglio">${x.persone ?? x.righe.length}</span>`}${opzioni.conferme && daFare(x) ? ` <span class="numero-ko" title="${opzioni.referente ? "Righe dei tuoi bandi ancora da confermare" : "Righe ancora da confermare dagli RdP"}">${daFare(x)}</span>` : ""}</button>`).join("")}</div>
         ${conConferme ? `<div class="riga" style="margin-bottom:8px;align-items:center"><label class="spunta"><input type="checkbox" data-filtro="daConfermare"${filtri.daConfermare ? " checked" : ""}> ${soloStato ? "solo con anomalie" : "solo da confermare"}</label>
           ${opzioni.referente ? `<label class="spunta"><input type="checkbox" data-filtro="miei"${filtri.miei ? " checked" : ""}> solo i miei bandi</label>` : `<select data-filtro-rdp aria-label="RdP"><option value="">Tutti gli RdP</option>${rdpTutti.map(n => `<option${n === filtri.rdp ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>`}</div>` : ""}
         ${righe.length ? `<div class="scroll" style="max-height:620px"><table class="vista-excel"><thead><tr>${conConferme ? `<th>${soloStato ? "Stato" : meta.some(x => x && x.n_anomalie !== undefined) ? "Stato e conferma" : "Conferma"}</th>` : ""}${f.intestazioni.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${righe.map(([r, x]) => {
           const totale = /^TOTALE/i.test(String(r[0] ?? "")) || /^Totale$/i.test(String(r[0] ?? ""));
-          const stile = totale ? ' style="font-weight:600;background:#f3f4f6"' : x && x.mia && opzioni.referente ? ' style="background:#eef6ff"' : "";
+          // referente: le sue righe da confermare in evidenza, le altre sue in azzurro, quelle degli altri bandi in grigio
+          const stile = totale ? ' style="font-weight:600;background:#f3f4f6"' : !opzioni.referente || !x ? ""
+            : x.mia ? (x.puo && !x.conferma && x.prima !== false ? ' style="background:#fff4e5;box-shadow:inset 3px 0 0 #d6453a"' : ' style="background:#eef6ff"')
+            : ' style="color:#8a9099;background:#fafafa" title="Non è un tuo bando: non puoi modificarlo"';
           return `<tr${stile}>${conConferme ? cellaConferma(x) : ""}${r.map((v, j) => j === iSede && x && x.puo && opzioni.puoConfermare
             ? `<td>${cella(v) || `<span class="muted small">sede non trovata nel provvedimento</span>`} <button type="button" class="piccolo" data-sede="${esc(x.chiave)}"${off}>Cambia</button></td>`
             : `<td>${cella(v)}</td>`).join("")}</tr>`;

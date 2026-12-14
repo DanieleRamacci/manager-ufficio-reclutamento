@@ -174,8 +174,7 @@ def monitoraggio(conn, v: Visitatore, mese: str) -> dict | None:
     esclusi = {r["chiave"]: json.loads(r["esclusi"])
                for r in conn.execute("SELECT chiave, esclusi FROM comunicazione_indirizzi WHERE mese = ?", (mese,))}
     tutte = comunicazioni.righe_mese(conn, m)
-    # spec 011: i link ai file del mese su OneDrive e, dopo la revisione, i totali (senza dati personali)
-    base["file_link"] = revisione.link_file(m)
+    # spec 011: dopo la revisione, i totali (senza dati personali). I link ai file su OneDrive restano solo all'ufficio.
     if m.get("revisione_il"):
         base["revisione"] = {"il": m["revisione_il"], "totali": revisione.totali(conn, m, tutte)}
     difformita.registro_per_righe(conn, mese, tutte)
@@ -200,7 +199,9 @@ def monitoraggio(conn, v: Visitatore, mese: str) -> dict | None:
         errore = {"segnalabile": bool(v.area and "rdp" in motivi and aperto),
                   "segnalazione": _stato_segnalazione(fatte.get((*chiave_atto, "")))}
         base["righe"].append({**_riga(r, v, motivi), "chiave": r.get("chiave"), "n_gestione": r.get("n_gestione"), "rilievi": rilievi, "errore": errore,
-                              "badge": reg["badge"] if reg else None, "comunicazione": {"stato": c.get("stato"), "quando": c.get("quando")}})
+                              "badge": reg["badge"] if reg else None, "comunicazione": {"stato": c.get("stato"), "quando": c.get("quando")},
+                              # i contatori contano le righe con rilievi aperti, gli stessi che si vedono nella colonna (2026-12-14)
+                              "difforme": any(not x["risolto"] for x in rilievi)})
     return base
 
 
@@ -243,7 +244,7 @@ def _conferma(v: Visitatore | None, mese: str, annulla: bool, utente: str | None
             return jsonify({"error": "Monitoraggio non trovato"}), 404
         dati = request.get_json(silent=True) or {}
         if annulla:
-            conferme.annulla(conn, m, set(v.emails), dati)
+            conferme.annulla(conn, m, set(v.emails), dati, utente)
         else:
             conferme.conferma(conn, m, set(v.emails), dati, utente)
         return jsonify({"ok": True})

@@ -16,6 +16,7 @@ sulla sua prima riga. Fuori dai propri bandi il referente vede le righe senza i 
 """
 import hashlib
 import json
+import re
 import time
 from datetime import date, datetime, timezone
 
@@ -41,7 +42,9 @@ CREATE TABLE IF NOT EXISTS conferma_riga (
 CREATE INDEX IF NOT EXISTS idx_conferma_riga ON conferma_riga (mese, file, chiave);
 """
 # richiesta del 2026-12-14: l'RdP dice se è scorrimento o subentro e può segnalare che manca qualcosa (con una nota)
-COLONNE_AGGIUNTE = (("esito", "TEXT NOT NULL DEFAULT 'confermata'"), ("tipologia", "TEXT"), ("nota", "TEXT"))
+COLONNE_AGGIUNTE = (("esito", "TEXT NOT NULL DEFAULT 'confermata'"), ("tipologia", "TEXT"), ("nota", "TEXT"),
+                    # richiesta del 2026-12-14: anche un altro RdP dello stesso bando può annullare; resta scritto chi l'ha fatto
+                    ("annullata_da", "TEXT"))
 ESITI = ("confermata", "manca")
 TIPOLOGIE = ("scorrimento", "subentro")
 
@@ -111,7 +114,7 @@ def _meta_foglio(nome: str, foglio: dict) -> list[dict | None]:
     if nome in FOGLI_BANDI:  # bandi pubblicati: una conferma per riga
         i_p = _indice(h, "Protocollo")
         return [{"chiave": f"b|{_testo(r[i_b])}|{_protocollo_di(r[i_p]) if i_p is not None else ''}", "numero_bando": norm_numero_bando(_testo(r[i_b])),
-                 "impronta": _impronta(r), "prima": True} for r in righe]
+                 "impronta": _impronta(r), "prima": True, "codice": _testo(r[i_b])} for r in righe]
     i_p = _indice(h, "Numero Protocollo Graduatoria")  # graduatorie: una conferma per graduatoria, sulla prima riga del blocco
     chiavi = [f"g|{norm_numero_bando(_testo(r[i_b])) or _testo(r[i_b])}|{_protocollo_di(r[i_p]) if i_p is not None else ''}" for r in righe]
     blocchi: dict[str, list] = {}
@@ -140,15 +143,53 @@ def sedi_confermate(conn, mese: str) -> dict[str, dict]:
     return {k[1]: c for k, c in valide(conn, mese).items() if k[0] == "scorrimenti" and c["sede"] and c["sede_origine"] in ("lista", "mano")}
 
 
-def rdp_per_bando(conn) -> dict[str, list[dict]]:
-    """Gli RdP di ogni bando (tutti i codici): chi può confermare."""
-    esito: dict[str, list[dict]] = {}
-    for r in conn.execute("SELECT DISTINCT s.numero_bando, r.nome, r.cognome, lower(trim(r.email)) AS email FROM referente r "
-                          "JOIN scheda s ON s.id = r.scheda_id WHERE r.attivo = 1 AND s.fonte = 'sol' AND r.email IS NOT NULL ORDER BY r.cognome"):
-        persone = esito.setdefault(r["numero_bando"], [])
-        if r["email"] not in {p["email"] for p in persone}:
-            persone.append({"nome": f"{r['nome'] or ''} {r['cognome'] or ''}".strip() or r["email"], "email": r["email"]})
-    return esito
+def codice_chiave(codice) -> str:
+    """Il codice del bando (con la tematica) senza maiuscole, spazi e punteggiatura, per riconoscerlo nei file."""
+    return re.sub(r"[^0-9a-z]+", "", _testo(codice).lower())
+
+
+class Rdp:
+    """Gli RdP per codice completo del bando (numero e tematica): un bando con più tematiche (es. 367.500) ha RdP diversi
+    per tematica e conferma solo l'RdP della tematica della riga (decisione dell'utente del 2026-12-14: «dipende dal nome
+    completo»). Senza codice riconosciuto nessun referente conferma; solo se il bando ha un solo codice su SOL vale quello."""
+
+    def __init__(self, conn):
+        self.per_codice: dict[str, list[dict]] = {}
+        self.codice: dict[str, str] = {}  # chiave del codice -> codice com'è su SOL
+        self.codici: dict[str, set[str]] = {}  # numero del bando -> chiavi dei suoi codici su SOL
+        for r in conn.execute("SELECT DISTINCT s.numero_bando, s.codice_originale FROM scheda s WHERE s.fonte = 'sol' AND s.codice_originale IS NOT NULL"):
+            self.codici.setdefault(r["numero_bando"], set()).add(codice_chiave(r["codice_originale"]))
+        for r in conn.execute("SELECT DISTINCT s.codice_originale, r.nome, r.cognome, lower(trim(r.email)) AS email FROM referente r "
+                              "JOIN scheda s ON s.id = r.scheda_id WHERE r.attivo = 1 AND s.fonte = 'sol' AND r.email IS NOT NULL ORDER BY r.cognome"):
+            k = codice_chiave(r["codice_originale"])
+            self.codice.setdefault(k, _testo(r["codice_originale"]))
+            persone = self.per_codice.setdefault(k, [])
+            if r["email"] not in {p["email"] for p in persone}:
+                persone.append({"nome": f"{r['nome'] or ''} {r['cognome'] or ''}".strip() or r["email"], "email": r["email"]})
+
+    def chiave_di(self, codice, numero_bando) -> str | None:
+        k = codice_chiave(codice)
+        if k in self.codici.get(numero_bando, set()) or k in self.per_codice:
+            return k
+        unici = self.codici.get(numero_bando, set())
+        if len(unici) == 1:
+            return next(iter(unici))
+        # lo stesso codice scritto più corto o più lungo (es. senza il titolo della tematica): vale se è uno solo
+        simili = [c for c in unici if k and (c.startswith(k) or k.startswith(c))]
+        return simili[0] if len(simili) == 1 else None
+
+    def della_riga(self, codice, numero_bando) -> list[dict]:
+        k = self.chiave_di(codice, numero_bando)
+        return self.per_codice.get(k, []) if k else []
+
+    def miei(self, emails: set[str]) -> dict[str, str]:
+        """I codici (chiave -> codice) di cui uno degli indirizzi è RdP."""
+        return {k: self.codice[k] for k, persone in self.per_codice.items() if emails & {p["email"] for p in persone}}
+
+
+def codice_della_mancanza(chiave: str) -> str:
+    """«m|codice|quando» -> codice."""
+    return chiave[2:].rsplit("|", 1)[0]
 
 
 def _file_compilati(conn, m: dict, fresco: bool) -> dict:
@@ -188,8 +229,9 @@ def vista(conn, m: dict, emails: set[str] | None, fresco: bool = False) -> dict:
     Graduatorie e bandi non si confermano: hanno `anomalie` (vuoto = allineato)."""
     dati = _file_compilati(conn, m, fresco)
     confermate = valide(conn, m["mese"])
-    rdp = rdp_per_bando(conn)
-    miei = None if emails is None else {n for n, persone in rdp.items() if emails & {p["email"] for p in persone}}
+    rdp = Rdp(conn)
+    miei = None if emails is None else rdp.miei(emails)
+    annullate = ultime_annullate(conn, m["mese"])
     conteggi = {"righe": 0, "confermate": 0, "mie": 0, "mie_confermate": 0, "graduatorie": 0, "graduatorie_allineate": 0}
     proprie = emails or set()
     anomalie = _anomalie_per_riga(dati["controlli"]["graduatorie"])
@@ -207,8 +249,12 @@ def vista(conn, m: dict, emails: set[str] | None, fresco: bool = False) -> dict:
                                   "mia": c["email"] in proprie} if valida else None)
                 if x["conferma"] and tipo == "scorrimenti" and c["tipologia"]:
                     x["conferma"]["tipologia_diversa"] = c["tipologia"] != x.get("tipologia_file")
-                x["rdp"] = [p["nome"] for p in rdp.get(x["numero_bando"], [])]
-                x["mia"] = miei is not None and x["numero_bando"] in miei
+                suoi = rdp.della_riga(x.get("codice"), x["numero_bando"])
+                x["rdp"] = [p["nome"] for p in suoi]
+                x["mia"] = miei is not None and bool(proprie & {p["email"] for p in suoi})
+                a = annullate.get((tipo, x["chiave"])) if not x["conferma"] else None
+                # l'ultima conferma annullata, e da chi: la vedono gli altri RdP del bando (richiesta del 2026-12-14)
+                x["annullata"] = {"nome": a["nome"], "da": a["annullata_da"], "il": a["annullata_il"]} if a else None
                 bandi = foglio["nome"] in FOGLI_BANDI
                 x["puo"] = x["mia"] and not bandi  # scorrimenti e graduatorie dei suoi bandi; i bandi pubblicati no
                 if tipo == "graduatorie":
@@ -225,6 +271,7 @@ def vista(conn, m: dict, emails: set[str] | None, fresco: bool = False) -> dict:
                     conteggi["segnalate"] = conteggi.get("segnalate", 0) + bool(x["conferma"] and x["conferma"]["esito"] == "manca")
                     conteggi["mie"] += x["puo"]
                     conteggi["mie_confermate"] += bool(x["puo"] and x["conferma"])
+                conteggi["mie_da_confermare"] = conteggi.get("mie_da_confermare", 0) + bool(x["prima"] and x["puo"] and not x["conferma"])
                 if miei is not None and not x["mia"]:  # fuori dai suoi bandi: niente dati personali
                     x["persona"] = "•••" if x.get("persona") else x.get("persona")
                     if x["conferma"]:
@@ -234,18 +281,34 @@ def vista(conn, m: dict, emails: set[str] | None, fresco: bool = False) -> dict:
                             riga[k] = "•••"
             foglio["meta"] = meta
     conteggi.setdefault("segnalate", 0)
+    conteggi.setdefault("mie_da_confermare", 0)
     risposta = {"file": dati["file"], "conteggi_conferme": conteggi, "conteggi": dati["conteggi"]}
     if emails is None:
         risposta["controlli"] = dati["controlli"]
-    risposta["mancanti"] = mancanti(conn, m["mese"], None if emails is None else miei, emails)
+    risposta["mancanti"] = mancanti(conn, m["mese"], emails, rdp)
+    if miei is not None:
+        risposta["miei_codici"] = sorted(miei.values())  # per «manca un atto»: si sceglie il codice completo
     return risposta
 
 
-def mancanti(conn, mese: str, bandi: set[str] | None, emails: set[str] | None = None) -> list[dict]:
-    """Le segnalazioni «manca qualcosa» di un bando intero (uno scorrimento o una graduatoria che nel file non c'è)."""
-    return [{**{k: r[k] for k in ("id", "file", "numero_bando", "nome", "quando", "nota")}, "mia": bool(emails and r["email"] in emails)} for r in conn.execute(
-        "SELECT * FROM conferma_riga WHERE mese = ? AND chiave LIKE 'm|%' AND annullata_il IS NULL ORDER BY id", (mese,))
-        if bandi is None or r["numero_bando"] in bandi]
+def ultime_annullate(conn, mese: str) -> dict[tuple, dict]:
+    """Per (file, chiave), l'ultima conferma annullata."""
+    return {(r["file"], r["chiave"]): dict(r) for r in conn.execute(
+        "SELECT * FROM conferma_riga WHERE mese = ? AND annullata_il IS NOT NULL ORDER BY annullata_il, id", (mese,))}
+
+
+def mancanti(conn, mese: str, emails: set[str] | None = None, rdp: "Rdp | None" = None) -> list[dict]:
+    """Le segnalazioni «manca qualcosa» di un atto intero (uno scorrimento o una graduatoria che nel file non c'è), per codice
+    completo del bando. `emails` None: tutte (ufficio); altrimenti quelle dei codici di cui è RdP."""
+    rdp = rdp or Rdp(conn)
+    esito = []
+    for r in conn.execute("SELECT * FROM conferma_riga WHERE mese = ? AND chiave LIKE 'm|%' AND annullata_il IS NULL ORDER BY id", (mese,)):
+        codice = codice_della_mancanza(r["chiave"])
+        if emails is not None and not emails & {p["email"] for p in rdp.della_riga(codice, r["numero_bando"])}:
+            continue
+        esito.append({**{k: r[k] for k in ("id", "file", "numero_bando", "nome", "quando", "nota")}, "codice": codice,
+                      "mia": bool(emails and r["email"] in emails)})
+    return esito
 
 
 def _riga_della_chiave(conn, m: dict, tipo: str, chiave: str) -> dict | None:
@@ -278,20 +341,20 @@ def conferma(conn, m: dict, emails: set[str], dati: dict, utente: str | None = N
     nota = " ".join(str(dati.get("nota") or "").split())[:1000] or None
     if esito == "manca" and not nota:
         raise ValueError("Scrivi che cosa manca o non torna")
-    if chiave.startswith("m|"):  # manca del tutto uno scorrimento o una graduatoria del bando
-        numero = norm_numero_bando(chiave[2:]) or chiave[2:]
-        x = {"numero_bando": numero, "impronta": "", "prima": True}
-        chiave, esito = f"m|{numero}|{_adesso()}", "manca"
+    if chiave.startswith("m|"):  # manca del tutto uno scorrimento o una graduatoria: «m|codice completo del bando»
+        codice = _testo(chiave[2:])
+        x = {"numero_bando": norm_numero_bando(codice) or codice, "codice": codice, "impronta": "", "prima": True}
+        chiave, esito = f"m|{codice}|{_adesso()}", "manca"
     else:
         x = _riga_della_chiave(conn, m, tipo, chiave)
     if not x:
         raise LookupError("La riga non c'è più nel file: ricarica la pagina")
     if x.get("bandi"):
         raise PermissionError("I bandi pubblicati non si confermano")
-    persone = rdp_per_bando(conn).get(x["numero_bando"], [])
+    persone = Rdp(conn).della_riga(x.get("codice"), x["numero_bando"])
     email = next((p["email"] for p in persone if p["email"] in emails), None)
     if not email:
-        raise PermissionError("Puoi confermare solo le righe dei bandi di cui sei RdP")
+        raise PermissionError("Puoi confermare solo le righe dei bandi (codice e tematica) di cui sei RdP")
     tipologia = None
     if tipo == "scorrimenti" and esito == "confermata" and not chiave.startswith("m|"):
         tipologia = dati.get("tipologia") or x.get("tipologia_file")
@@ -318,8 +381,8 @@ def conferma(conn, m: dict, emails: set[str], dati: dict, utente: str | None = N
     return {"ok": True}
 
 
-def annulla(conn, m: dict, emails: set[str], dati: dict) -> bool:
-    """Annulla la propria conferma della riga."""
+def annulla(conn, m: dict, emails: set[str], dati: dict, utente: str | None = None) -> bool:
+    """Annulla una conferma o una segnalazione: la propria o quella di un altro RdP dello stesso bando (resta scritto chi)."""
     if m["stato"] != "aperto":
         raise PermissionError("Il monitoraggio è chiuso")
     if dati.get("id"):  # una segnalazione «manca qualcosa» del bando
@@ -327,9 +390,21 @@ def annulla(conn, m: dict, emails: set[str], dati: dict) -> bool:
         c = dict(r) if r else None
     else:
         c = valide(conn, m["mese"]).get((dati.get("file"), str(dati.get("chiave") or "")))
-    if not c or c["email"] not in emails:
-        raise PermissionError("Puoi annullare solo una tua conferma")
-    conn.execute("UPDATE conferma_riga SET annullata_il = ? WHERE id = ?", (_adesso(), c["id"]))
+    if not c:
+        raise PermissionError("Non c'è niente da annullare")
+    if c["email"] in emails:
+        email = c["email"]
+    else:  # un altro RdP dello stesso codice del bando (numero e tematica)
+        if c["chiave"].startswith("m|"):
+            codice = codice_della_mancanza(c["chiave"])
+        else:
+            x = _riga_della_chiave(conn, m, c["file"], c["chiave"])
+            codice = x.get("codice") if x else None
+        persone = Rdp(conn).della_riga(codice, c["numero_bando"]) if codice else []
+        email = next((p["email"] for p in persone if p["email"] in emails), None)
+        if not email:
+            raise PermissionError("Puoi annullare solo le conferme dei bandi di cui sei RdP")
+    conn.execute("UPDATE conferma_riga SET annullata_il = ?, annullata_da = ? WHERE id = ?", (_adesso(), nome_di(conn, email, utente), c["id"]))
     if c["sede_origine"] in ("lista", "mano"):
         svuota_cache(m["mese"])
     return True
