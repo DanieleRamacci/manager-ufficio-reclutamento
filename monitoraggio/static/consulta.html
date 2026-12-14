@@ -15,6 +15,7 @@
   </style>
 </head>
 <body>
+<div id="banner-conferme" style="max-width:1400px;margin:12px auto 0;padding:0 16px"></div>
 <main id="contenuto"><p class="muted">Caricamento…</p></main>
 <script>
   const { $, esc, ora, dataIt, ATTI, chiama, json, toast, contieneTesto, chipTipologia, cellaFonte, cellaRdp, collegaRdp, pannelloCandidati, testataArea, dividiPerSede, sediDellaRiga, elencoRilievi } = App;
@@ -26,6 +27,7 @@
   if (!AREA) { const s = document.createElement("script"); s.src = "/monitoraggio/menu.js"; document.head.appendChild(s); }
   const filtri = { q: "", atto: "", difformi: false, come: "", tipologia: "", schedaStato: "stato", schedaMese: "tutti", anno: "", statoDeserto: "" };
   if (new URLSearchParams(location.search).get("cerca")) filtri.q = new URLSearchParams(location.search).get("cerca");  // dal riepilogo dei totali
+  if (new URLSearchParams(location.search).get("scheda") === "file") filtri.schedaMese = "file";  // dal banner delle conferme
   let dati = null, righeVisibili = [];
 
   const errore = (err) => { $("contenuto").innerHTML = `<div class="errore" role="alert">${esc(err.message || err)}</div>`; };
@@ -62,7 +64,7 @@
       <td colspan="${colonne - 6}" class="small">${r.fonti?.urp?.url ? `<a href="${esc(r.fonti.urp.url)}" target="_blank" rel="noopener noreferrer">URP del bando ↗</a>` : ""}</td>
       <td>${elencoRilievi(perSede.get(s.codice) || (s.note || []).map(testo => ({ testo })))}</td>${s.rdp ? cellaRdp(s) : "<td></td>"}${cellaPunteggi({ ...s, atto: r.atto, come: r.come })}</tr>`).join("");
   }
-  const chipSubentro = (r) => !r.subentro_atteso ? "" : `<div><span class="pillola ${r.file_scorrimenti ? (r.file_scorrimenti.subentro_indicato ? "p-ok" : "p-ko") : "p-blu"}">${r.file_scorrimenti ? (r.file_scorrimenti.subentro_indicato ? "subentro indicato nel file" : "subentro non indicato nel file") : "subentro da indicare nel file scorrimenti"}</span></div>`;
+  const chipSubentro = (r) => r.subentro_atteso ? `<div><span class="pillola p-blu" title="Subentro secondo il file della segreteria: confermalo (o correggilo) nella scheda «File da inviare e conferme»">subentro</span></div>` : "";
   function filtrate(righe) {
     return righe.filter(r => (!filtri.atto || r.atto === filtri.atto || (filtri.atto === "probabile_deserto" && r.probabile_deserto)) && (!filtri.tipologia || r.tipologia === filtri.tipologia)
       && (!filtri.difformi || r.difforme) && (!filtri.come || (r.come || []).includes(filtri.come))
@@ -234,7 +236,7 @@
       ${dati.in_attesa.length ? `<div class="avviso" style="margin-top:8px">Aggiornamento in corso (${dati.in_attesa.map(esc).join(", ")}): le difformità saranno visibili quando sarà concluso.</div>` : ""}
       ${bloccoFileERevisione()}
       <div class="schede" role="tablist" aria-label="Tipi di atto">${schede.map(([k, t, n, d]) => `<button type="button" role="tab" data-mese-scheda="${k}" aria-selected="${filtri.schedaMese === k}">${t} (${n})${d ? ` <span class="numero-ko">${d}</span>` : ""}</button>`).join("")}
-        ${v.senza_bandi ? "" : `<button type="button" role="tab" data-mese-scheda="file" aria-selected="${filtri.schedaMese === "file"}">File da inviare${v.tutto && v.punteggi ? "" : " e conferme"}</button>`}</div></section>
+        ${v.senza_bandi ? "" : `<button type="button" role="tab" data-mese-scheda="file" aria-selected="${filtri.schedaMese === "file"}">${v.tutto && v.punteggi ? "File da inviare" : "Riepilogo: file da inviare e conferme"}</button>`}</div></section>
       ${filtri.schedaMese === "file" ? `<section id="file-da-inviare"><p class="muted">Caricamento dei file…</p></section>` : `<section>${barraFiltri(v)}<div id="tabella"></div></section>`}`;
     const tabella = () => {
       let base = dati.righe;
@@ -270,13 +272,19 @@
     try { f = await chiama(`${API}/monitoraggi/${encodeURIComponent(dati.mese)}/file`); }
     catch (err) { radice.innerHTML = `<div class="errore">${esc(err.message)}</div>`; return; }
     if (!f.file) { radice.innerHTML = `<p class="muted">Nessun bando da mostrare.</p>`; return; }
-    const c = f.conteggi_conferme || {}, ufficio = !f.puo_confermare && v.tutto && v.punteggi;
+    const c = f.conteggi_conferme || {}, ufficio = !f.puo_confermare && v.tutto && v.punteggi, aperto = f.stato !== "chiuso";
     const testa = f.puo_confermare
-      ? `<p class="small" style="margin-top:0">Negli <b>scorrimenti</b> controllate le righe dei vostri bandi (in azzurro) e premete <b>Confermo</b>: accanto alla riga compare il vostro nome. Basta la conferma di uno degli RdP del bando. Negli scorrimenti la <b>sede di assegnazione</b> è letta dal provvedimento su URP: se non è giusta usate <b>Cambia</b>.
-         Se un dato è sbagliato (data, protocollo, nominativo) correggetelo su Selezioni Online: il file si aggiorna al prossimo aggiornamento e la conferma va rifatta. Graduatorie e bandi non si confermano: la colonna «Stato» dice se sono allineati con il file della segreteria o quali anomalie ci sono.</p>
-         <div class="kpi"><div><b>${c.mie_confermate ?? 0} / ${c.mie ?? 0}</b><span>scorrimenti dei tuoi bandi confermati</span></div><div><b>${c.confermate ?? 0} / ${c.righe ?? 0}</b><span>confermate in tutto il file</span></div></div>`
-      : `<p class="muted small" style="margin-top:0">${ufficio ? `Conferme dei referenti: ${c.confermate ?? 0} righe su ${c.righe ?? 0}.` : "Righe dei file del monitoraggio; i dati personali si vedono solo sui tuoi bandi."}${v.anteprima ? " Anteprima: i pulsanti non registrano nulla." : ""}</p>`;
-    radice.innerHTML = `<h2>File da inviare ${f.stato === "chiuso" ? `<span class="pillola p-na">monitoraggio chiuso</span>` : ""}</h2>${testa}
+      ? `<div class="avviso" style="margin-top:0"><b>Cosa vi chiediamo.</b> Controllate le righe dei vostri bandi (in azzurro) e per ognuna premete <b>Confermo</b>, oppure <b>Manca qualcosa</b> scrivendo cosa non torna: accanto alla riga compare il vostro nome. Basta la risposta di uno degli RdP del bando.
+         <ul class="small" style="margin:6px 0 0 18px;padding:0"><li><b>Scorrimenti</b>, uno per uno: confermate se è uno <b>scorrimento</b> o un <b>subentro</b>; la <b>sede di assegnazione</b> (colonna STRUTTURA RICHIEDENTE) è letta dal provvedimento su URP: se non è giusta usate <b>Cambia</b>.</li>
+         <li><b>Graduatorie</b>, una per graduatoria: confermate protocollo, numero e nomi dei candidati (la colonna «Stato» dice se coincidono con il file della segreteria).</li>
+         <li>Se nel file manca del tutto uno scorrimento o una graduatoria di un vostro bando, usate <b>Segnala che manca un atto</b>. Se un dato è sbagliato su Selezioni Online, correggetelo lì: il file si aggiorna e la conferma va rifatta.</li></ul></div>
+         <div class="kpi" style="margin-top:8px"><div><b>${c.mie_confermate ?? 0} / ${c.mie ?? 0}</b><span>righe dei tuoi bandi con la risposta</span></div><div><b>${c.confermate ?? 0} / ${c.righe ?? 0}</b><span>confermate in tutto il file</span></div></div>
+         ${aperto ? `<div style="margin-top:8px"><button type="button" id="manca-atto"${f.anteprima ? ' disabled title="Disattivato nell\'anteprima"' : ""}>Segnala che manca un atto…</button></div>` : ""}
+         ${f.anteprima ? `<p class="small muted">Anteprima: i pulsanti si vedono come li vede il referente, ma non registrano nulla.</p>` : ""}`
+      : `<p class="muted small" style="margin-top:0">${ufficio ? `Conferme dei referenti: ${c.confermate ?? 0} righe su ${c.righe ?? 0}.` : "Righe dei file del monitoraggio; i dati personali si vedono solo sui tuoi bandi."}</p>`;
+    const mancanti = (f.mancanti || []).length ? `<div class="card" style="padding:8px 12px;margin:8px 0"><b class="small">Atti che mancano nel file (segnalati)</b><ul class="small" style="margin:4px 0 0 18px;padding:0">${f.mancanti.map(x =>
+      `<li>${esc(x.numero_bando)} · ${x.file === "scorrimenti" ? "scorrimento" : "graduatoria"} · ${esc(x.nome)} il ${esc(ora(x.quando))}: ${esc(x.nota || "")}${x.mia && aperto ? ` <button type="button" class="piccolo" data-annulla-manca="${x.id}"${f.anteprima ? " disabled" : ""}>Annulla</button>` : ""}</li>`).join("")}</ul></div>` : "";
+    radice.innerHTML = `<h2>File da inviare ${f.stato === "chiuso" ? `<span class="pillola p-na">monitoraggio chiuso</span>` : ""}</h2>${testa}${mancanti}
       <div class="schede" role="tablist" style="margin:8px 0">${[["scorrimenti", "Scorrimenti"], ["graduatorie", "Graduatorie e bandi"]].map(([k, t]) =>
         `<button type="button" role="tab" data-file="${k}" aria-selected="${fileScelto === k}">${t}</button>`).join("")}</div><div id="vista-file"></div>`;
     radice.querySelectorAll("[data-file]").forEach(b => b.onclick = () => { fileScelto = b.dataset.file; fileDaInviare(); });
@@ -285,8 +293,26 @@
       try { await chiama(url, json("POST", { file: fileScelto, ...corpo })); toast("Fatto"); await fileDaInviare(); window.scrollTo(0, sopra); }
       catch (err) { toast(err.message); await fileDaInviare(); window.scrollTo(0, sopra); }
     };
+    radice.querySelectorAll("[data-annulla-manca]").forEach(b => b.onclick = () => invia(`${API}/monitoraggi/${encodeURIComponent(dati.mese)}/conferma/annulla`, { id: Number(b.dataset.annullaManca) }));
+    if ($("manca-atto")) $("manca-atto").onclick = () => {
+      const bandi = [...new Set(dati.righe.filter(r => (r.come || []).includes("rdp") || !v.tutto).map(r => r.numero_bando).filter(Boolean))].sort();
+      const o = App.apriFinestra(`<header><b>Manca un atto nel file</b></header><div class="corpo">
+        <label>Bando <select id="ma-bando">${bandi.map(b => `<option>${esc(b)}</option>`).join("")}</select></label>
+        <label style="margin-left:10px">Cosa manca <select id="ma-file"><option value="scorrimenti">uno scorrimento</option><option value="graduatorie">una graduatoria</option></select></label>
+        <p class="small muted">Scrivi protocollo e data dell'atto e chi riguarda: lo vede l'ufficio.</p>
+        <textarea id="ma-nota" style="width:100%;min-height:90px"></textarea></div>
+        <footer><button type="button" id="ma-no">Annulla</button><button class="primario" type="button" id="ma-si">Invia la segnalazione</button></footer>`);
+      o.querySelector("#ma-no").onclick = App.chiudiFinestra;
+      o.querySelector("#ma-si").onclick = () => {
+        const nota = o.querySelector("#ma-nota").value.trim(), bando = o.querySelector("#ma-bando").value;
+        if (!bando || !nota) return toast("Scegli il bando e scrivi cosa manca");
+        App.chiudiFinestra();
+        fileScelto = o.querySelector("#ma-file").value;
+        invia(`${API}/monitoraggi/${encodeURIComponent(dati.mese)}/conferma`, { chiave: `m|${bando}`, esito: "manca", nota });
+      };
+    };
     App.vistaExcel($("vista-file"), f.file[fileScelto], "f", {
-      memoria: memoriaFile[fileScelto], conferme: true, puoConfermare: f.puo_confermare && f.stato !== "chiuso", referente: f.puo_confermare,
+      memoria: memoriaFile[fileScelto], conferme: true, puoConfermare: f.puo_confermare && aperto, referente: f.puo_confermare, anteprima: f.anteprima,
       conferma: (x, extra) => invia(`${API}/monitoraggi/${encodeURIComponent(dati.mese)}/conferma`, { chiave: x.chiave, ...extra }),
       annulla: (x) => invia(`${API}/monitoraggi/${encodeURIComponent(dati.mese)}/conferma/annulla`, { chiave: x.chiave }),
       strutture: async () => elencoStrutture || (elencoStrutture = (await chiama(`${API}/strutture`)).strutture),
@@ -336,6 +362,14 @@
     }
   }
   carica();
+  // banner (richiesta del 2026-12-14): quante righe dei suoi bandi l'RdP deve ancora confermare; il link porta al riepilogo del monitoraggio
+  chiama(`${API}/da-confermare`).then(d => {
+    const voci = (d.monitoraggi || []).filter(x => x.da_confermare > 0);
+    if (!voci.length) return;
+    $("banner-conferme").innerHTML = voci.map(x => `<div class="avviso" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+      <span><b>Monitoraggio di ${esc(x.titolo)}:</b> ${x.da_confermare} ${x.da_confermare === 1 ? "riga dei tuoi bandi (scorrimento o graduatoria) da confermare" : "righe dei tuoi bandi (scorrimenti e graduatorie) da confermare"}, oppure da segnalare se manca qualcosa (${x.totale - x.da_confermare} su ${x.totale} già fatte).</span>
+      <a class="pulsante primario piccolo" href="${BASE}/monitoraggi/${encodeURIComponent(x.mese)}?scheda=file">Vai al riepilogo e conferma</a></div>`).join("");
+  }).catch(() => {});
 </script>
 </body>
 </html>

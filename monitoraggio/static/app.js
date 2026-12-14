@@ -406,54 +406,95 @@ window.App = (() => {
     let scelto = fogli.find(f => f.nome === mem.foglioScelto) ? mem.foglioScelto : fogli.find(f => f.nome === radice.dataset.foglio) ? radice.dataset.foglio : fogli[0].nome;
     const filtri = mem._filtri || (mem._filtri = { daConfermare: false, miei: !!opzioni.referente, rdp: "" });
     const cella = (v) => v === null || v === undefined ? "" : esc(v);
-    // graduatorie e bandi: niente conferma, lo stato del confronto delle fonti (richiesta del 2026-12-14)
-    const cellaStato = (x) => {
-      if (!x) return "<td></td>";
-      if (!x.prima) return `<td class="muted small" title="Stessa graduatoria">↑</td>`;
-      if (!x.n_anomalie) return `<td><span class="pillola p-ok">✓ allineato</span></td>`;
-      return `<td style="min-width:220px"><details><summary><span class="pillola p-warn">${x.n_anomalie} ${x.n_anomalie === 1 ? "anomalia" : "anomalie"}</span></summary>${x.anomalie.length ? `<ul class="rilievi small">${x.anomalie.map(t => `<li>${esc(t)}</li>`).join("")}</ul>` : `<div class="small muted">Dettagli visibili all'ufficio e agli RdP del bando.</div>`}</details></td>`;
+    // in anteprima i pulsanti si vedono ma non fanno nulla (richiesta del 2026-12-14)
+    const off = opzioni.anteprima ? ' disabled title="Disattivato nell\'anteprima"' : "";
+    // graduatorie e bandi: lo stato del confronto delle fonti (allineato o anomalie)
+    const stato = (x) => x.n_anomalie === undefined ? "" : !x.n_anomalie ? `<span class="pillola p-ok">✓ allineato</span>`
+      : `<details><summary><span class="pillola p-warn">${x.n_anomalie} ${x.n_anomalie === 1 ? "anomalia" : "anomalie"}</span></summary>${x.anomalie.length ? `<ul class="rilievi small">${x.anomalie.map(t => `<li>${esc(t)}</li>`).join("")}</ul>` : `<div class="small muted">Dettagli visibili all'ufficio e agli RdP del bando.</div>`}</details>`;
+    // l'RdP conferma scorrimenti (con scorrimento o subentro) e graduatorie dei suoi bandi, o segnala che manca qualcosa
+    const esitoConferma = (x) => {
+      const c = x.conferma;
+      if (!c) return "";
+      const annulla = c.mia && opzioni.puoConfermare ? ` <button type="button" class="piccolo" data-annulla="${esc(x.chiave)}"${off}>Annulla</button>` : "";
+      if (c.esito === "manca") return `<div><span class="pillola p-ko" title="${esc(ora(c.quando))}">⚠ manca qualcosa · ${esc(c.nome)}</span>${annulla}${c.nota ? `<div class="small">${esc(c.nota)}</div>` : ""}</div>`;
+      const tipo = c.tipologia ? `<div class="small ${c.tipologia_diversa ? "rosso" : "muted"}">${esc(c.tipologia)}${c.tipologia_diversa ? " (diverso dal file della segreteria)" : ""}</div>` : "";
+      return `<div><span class="pillola p-ok" title="Confermata il ${esc(ora(c.quando))}">✓ ${esc(c.nome)}</span>${annulla}${tipo}${c.sede_origine === "lista" || c.sede_origine === "mano" ? `<div class="small muted">sede ${c.sede_origine === "mano" ? "scritta a mano" : "cambiata"}</div>` : ""}</div>`;
     };
     const cellaConferma = (x) => {
       if (!x) return "<td></td>";
-      if (x.n_anomalie !== undefined) return cellaStato(x);
-      if (!x.prima) return `<td class="muted small" title="Stessa graduatoria: vale la conferma della prima riga">↑</td>`;
-      const c = x.conferma;
-      if (c) return `<td style="white-space:nowrap"><span class="pillola p-ok" title="Confermata il ${esc(ora(c.quando))}">✓ ${esc(c.nome)}</span>${c.sede_origine === "lista" || c.sede_origine === "mano" ? `<div class="small muted">sede ${c.sede_origine === "mano" ? "scritta a mano" : "cambiata"}</div>` : ""}${c.mia && opzioni.puoConfermare ? ` <button type="button" class="piccolo" data-annulla="${esc(x.chiave)}">Annulla</button>` : ""}</td>`;
-      if (opzioni.puoConfermare && x.puo) return `<td><button type="button" class="piccolo primario" data-conferma="${esc(x.chiave)}">Confermo</button></td>`;
-      return `<td class="muted small" title="${esc((x.rdp || []).join(", "))}">${opzioni.chiConferma ? esc(opzioni.chiConferma(x)) : "da confermare"}</td>`;
+      if (!x.prima) return `<td class="muted small" title="Stessa graduatoria: vale la prima riga">↑</td>`;
+      const st = stato(x);
+      if (x.conferma) return `<td style="min-width:170px">${st}${esitoConferma(x)}</td>`;
+      if (opzioni.puoConfermare && x.puo) return `<td style="min-width:170px;white-space:nowrap">${st}<div style="margin-top:3px"><button type="button" class="piccolo primario" data-conferma="${esc(x.chiave)}"${off}>Confermo</button>
+        <button type="button" class="piccolo" data-manca="${esc(x.chiave)}"${off}>Manca qualcosa</button></div></td>`;
+      const bando = x.n_anomalie !== undefined && x.righe_blocco === undefined;  // i bandi pubblicati non si confermano
+      return `<td style="min-width:150px">${st}${bando ? "" : `<div class="muted small" title="${esc((x.rdp || []).join(", "))}">${esc(opzioni.chiConferma ? opzioni.chiConferma(x) : "da confermare")}</div>`}</td>`;
     };
     const disegna = () => {
       radice.dataset.foglio = scelto; mem.foglioScelto = scelto;
       const f = fogli.find(x => x.nome === scelto), meta = f.meta || [];
       const conConferme = opzioni.conferme && meta.some(Boolean);
-      const soloStato = meta.some(x => x && x.n_anomalie !== undefined);
+      const soloStato = meta.some(x => x && x.n_anomalie !== undefined) && !meta.some(x => x && x.righe_blocco !== undefined);  // fogli dei bandi
       const iSede = f.intestazioni.indexOf("STRUTTURA RICHIEDENTE");
       const rdpTutti = [...new Set(meta.filter(Boolean).flatMap(x => x.rdp || []))].sort();
       let righe = f.righe.map((r, i) => [r, meta[i]]);
       if (conConferme) {
         // una graduatoria resta intera: si filtra sulla prima riga del blocco
-        const passa = (x) => x && (!filtri.daConfermare || (x.n_anomalie !== undefined ? x.n_anomalie > 0 : !x.conferma)) && (!filtri.miei || x.mia) && (!filtri.rdp || (x.rdp || []).includes(filtri.rdp));
+        const passa = (x) => x && (!filtri.daConfermare || (soloStato ? x.n_anomalie > 0 : !x.conferma)) && (!filtri.miei || x.mia) && (!filtri.rdp || (x.rdp || []).includes(filtri.rdp));
         const chiaviOk = new Set(meta.filter(x => x && x.prima && passa(x)).map(x => x.chiave));
         if (filtri.daConfermare || filtri.miei || filtri.rdp) righe = righe.filter(([, x]) => x && chiaviOk.has(x.chiave));
       }
       radice.innerHTML = `<div class="schede" role="tablist" style="margin-bottom:8px">${fogli.map(x => `<button type="button" role="tab" data-foglio-${chiave}="${esc(x.nome)}" aria-selected="${x.nome === scelto}">${esc(x.nome)}${x.nome === "Riepilogo" ? "" : ` (${x.persone ?? x.righe.length})`}</button>`).join("")}</div>
         ${conConferme ? `<div class="riga" style="margin-bottom:8px;align-items:center"><label class="spunta"><input type="checkbox" data-filtro="daConfermare"${filtri.daConfermare ? " checked" : ""}> ${soloStato ? "solo con anomalie" : "solo da confermare"}</label>
           ${opzioni.referente ? `<label class="spunta"><input type="checkbox" data-filtro="miei"${filtri.miei ? " checked" : ""}> solo i miei bandi</label>` : `<select data-filtro-rdp aria-label="RdP"><option value="">Tutti gli RdP</option>${rdpTutti.map(n => `<option${n === filtri.rdp ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>`}</div>` : ""}
-        ${righe.length ? `<div class="scroll" style="max-height:620px"><table class="vista-excel"><thead><tr>${conConferme ? `<th>${soloStato ? "Stato" : "Conferma"}</th>` : ""}${f.intestazioni.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${righe.map(([r, x]) => {
+        ${righe.length ? `<div class="scroll" style="max-height:620px"><table class="vista-excel"><thead><tr>${conConferme ? `<th>${soloStato ? "Stato" : meta.some(x => x && x.n_anomalie !== undefined) ? "Stato e conferma" : "Conferma"}</th>` : ""}${f.intestazioni.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${righe.map(([r, x]) => {
           const totale = /^TOTALE/i.test(String(r[0] ?? "")) || /^Totale$/i.test(String(r[0] ?? ""));
           const stile = totale ? ' style="font-weight:600;background:#f3f4f6"' : x && x.mia && opzioni.referente ? ' style="background:#eef6ff"' : "";
           return `<tr${stile}>${conConferme ? cellaConferma(x) : ""}${r.map((v, j) => j === iSede && x && x.puo && opzioni.puoConfermare
-            ? `<td>${cella(v) || `<span class="muted small">sede non trovata nel provvedimento</span>`} <button type="button" class="piccolo" data-sede="${esc(x.chiave)}">Cambia</button></td>`
+            ? `<td>${cella(v) || `<span class="muted small">sede non trovata nel provvedimento</span>`} <button type="button" class="piccolo" data-sede="${esc(x.chiave)}"${off}>Cambia</button></td>`
             : `<td>${cella(v)}</td>`).join("")}</tr>`;
         }).join("")}</tbody></table></div>` : `<p class="muted small">${f.righe.length ? "Nessuna riga con questi filtri." : "Foglio vuoto: nel mese non ci sono righe per questo foglio."}</p>`}`;
       radice.querySelectorAll(`[data-foglio-${chiave}]`).forEach(b => b.onclick = () => { scelto = b.getAttribute(`data-foglio-${chiave}`); disegna(); });
       radice.querySelectorAll("[data-filtro]").forEach(c => c.onchange = () => { filtri[c.dataset.filtro] = c.checked; disegna(); });
       radice.querySelectorAll("[data-filtro-rdp]").forEach(c => c.onchange = () => { filtri.rdp = c.value; disegna(); });
       const trova = (k) => meta.find(x => x && x.chiave === k && x.prima);
-      radice.querySelectorAll("[data-conferma]").forEach(b => b.onclick = () => { b.disabled = true; opzioni.conferma(trova(b.dataset.conferma), {}); });
+      radice.querySelectorAll("[data-conferma]").forEach(b => b.onclick = () => {
+        const x = trova(b.dataset.conferma);
+        if (x.tipologia_file) return chiediTipologia(x);  // scorrimenti: scorrimento o subentro
+        b.disabled = true; opzioni.conferma(x, {});
+      });
+      radice.querySelectorAll("[data-manca]").forEach(b => b.onclick = () => segnalaManca(trova(b.dataset.manca)));
       radice.querySelectorAll("[data-annulla]").forEach(b => b.onclick = () => { b.disabled = true; opzioni.annulla(trova(b.dataset.annulla)); });
       radice.querySelectorAll("[data-sede]").forEach(b => b.onclick = () => cambiaSede(trova(b.dataset.sede)));
     };
+    function chiediTipologia(x) {
+      const o = apriFinestra(`<header><b>Conferma dello scorrimento</b></header><div class="corpo">
+        <p class="small" style="margin-top:0">${esc(x.codice || "")} · ${esc(x.persona || "")} · ${esc(x.atto || "")}</p>
+        <p class="small">È uno scorrimento o un subentro (scorrimento dopo la rinuncia di un vincitore o di un idoneo)? Nel file della segreteria risulta <b>${esc(x.tipologia_file)}</b>.</p>
+        <label class="spunta"><input type="radio" name="tipo-conf" value="scorrimento"${x.tipologia_file === "scorrimento" ? " checked" : ""}> scorrimento</label>
+        <label class="spunta" style="margin-left:14px"><input type="radio" name="tipo-conf" value="subentro"${x.tipologia_file === "subentro" ? " checked" : ""}> subentro</label>
+        <p class="muted small">La sede di assegnazione si cambia con «Cambia» nella colonna STRUTTURA RICHIEDENTE.</p></div>
+        <footer><button type="button" id="tc-no">Annulla</button><button class="primario" type="button" id="tc-si">Confermo</button></footer>`);
+      o.querySelector("#tc-no").onclick = chiudiFinestra;
+      o.querySelector("#tc-si").onclick = () => {
+        const t = o.querySelector('input[name="tipo-conf"]:checked')?.value;
+        if (!t) return toast("Scegli scorrimento o subentro");
+        chiudiFinestra(); opzioni.conferma(x, { tipologia: t });
+      };
+    }
+    function segnalaManca(x) {
+      const o = apriFinestra(`<header><b>Manca qualcosa o non torna</b></header><div class="corpo">
+        <p class="small" style="margin-top:0">${esc(x.codice || "")}${x.persona ? ` · ${esc(x.persona)}` : ""}${x.atto ? ` · ${esc(x.atto)}` : ""}</p>
+        <p class="small muted">Scrivi cosa manca o cosa non torna (una persona, il protocollo, la data, la sede…): lo vede l'ufficio. Se il dato è sbagliato su Selezioni Online, correggilo lì.</p>
+        <textarea id="manca-nota" style="width:100%;min-height:90px"></textarea></div>
+        <footer><button type="button" id="mn-no">Annulla</button><button class="primario" type="button" id="mn-si">Invia la segnalazione</button></footer>`);
+      o.querySelector("#mn-no").onclick = chiudiFinestra;
+      o.querySelector("#mn-si").onclick = () => {
+        const nota = o.querySelector("#manca-nota").value.trim();
+        if (!nota) return toast("Scrivi cosa manca");
+        chiudiFinestra(); opzioni.conferma(x, { esito: "manca", nota });
+      };
+    }
     async function cambiaSede(x) {
       let elenco = [];
       try { elenco = await opzioni.strutture(); } catch (err) { toast(err.message); }

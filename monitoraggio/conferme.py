@@ -6,9 +6,10 @@ chi tra loro ha seguito l'atto). Niente email e niente anomalie: chi non conferm
 L'unico dato che il referente corregge qui è la sede di assegnazione degli scorrimenti (viene dal PDF del provvedimento,
 non da Selezioni Online): la sede scelta dalla lista o scritta a mano vale nel file scaricato.
 
-Graduatorie e bandi pubblicati non si confermano (decisione dell'utente del 2026-12-14: «per le graduatorie mi basta sapere
-se ci sono anomalie o se tutto è allineato»): ogni graduatoria e ogni bando ha lo stato, «allineato» o le anomalie del
-confronto delle fonti (gli stessi controlli di «Da controllare prima di scaricare»).
+Graduatorie e bandi pubblicati hanno lo stato, «allineato» o le anomalie del confronto delle fonti (gli stessi controlli di
+«Da controllare prima di scaricare»): per l'ufficio basta questo. L'RdP conferma ogni graduatoria dei suoi bandi (protocollo,
+numero e nomi dei candidati) e ogni scorrimento, dicendo se è uno scorrimento o un subentro; oppure segnala che manca
+qualcosa, con una nota che vede l'ufficio (decisioni dell'utente del 2026-12-14). I bandi pubblicati non si confermano.
 
 Una conferma vale finché la riga resta la stessa (impronta dei suoi dati); nelle graduatorie una conferma per graduatoria,
 sulla sua prima riga. Fuori dai propri bandi il referente vede le righe senza i dati personali.
@@ -39,6 +40,17 @@ CREATE TABLE IF NOT EXISTS conferma_riga (
 );
 CREATE INDEX IF NOT EXISTS idx_conferma_riga ON conferma_riga (mese, file, chiave);
 """
+# richiesta del 2026-12-14: l'RdP dice se è scorrimento o subentro e può segnalare che manca qualcosa (con una nota)
+COLONNE_AGGIUNTE = (("esito", "TEXT NOT NULL DEFAULT 'confermata'"), ("tipologia", "TEXT"), ("nota", "TEXT"))
+ESITI = ("confermata", "manca")
+TIPOLOGIE = ("scorrimento", "subentro")
+
+
+def assicura_colonne(conn) -> None:
+    presenti = {r["name"] for r in conn.execute("PRAGMA table_info(conferma_riga)")}
+    for nome, tipo in COLONNE_AGGIUNTE:
+        if nome not in presenti:
+            conn.execute(f"ALTER TABLE conferma_riga ADD COLUMN {nome} {tipo}")
 FILE = ("scorrimenti", "graduatorie")
 PERSONALI = {"NOMINATIVI SCORRIMENTI", "Username", "Cognome", "Nome", "Data di nascita", "Codice Fiscale", "Email", "Email PEC"}
 FOGLI_BANDI = ("Bandi pubblicati", "Mobilità pubblicate")
@@ -86,8 +98,12 @@ def _meta_foglio(nome: str, foglio: dict) -> list[dict | None]:
             if _testo(r[0]).upper().startswith("TOTALE") or not _testo(r[i_b]):
                 meta.append(None)
                 continue
+            i_t = _indice(h, "TIPOLOGIA")
+            tipologia = _testo(r[i_t]).lower() if i_t is not None else ""
             meta.append({"chiave": chiave_scorrimento(r[i_b], r[i_r], r[i_p]), "numero_bando": norm_numero_bando(_testo(r[i_b])),
-                         "impronta": _impronta([v for j, v in enumerate(r) if j != i_s]), "prima": True, "sede": _testo(r[i_s]) or None})
+                         "impronta": _impronta([v for j, v in enumerate(r) if j != i_s]), "prima": True, "sede": _testo(r[i_s]) or None,
+                         "codice": _testo(r[i_b]), "atto": _testo(r[i_r]), "persona": _testo(r[i_p]),
+                         "tipologia_file": "subentro" if ("subentro" in tipologia or "rinuncia" in tipologia) else "scorrimento"})
         return meta
     i_b = _indice(h, "Codice bando")
     if i_b is None:
@@ -102,9 +118,11 @@ def _meta_foglio(nome: str, foglio: dict) -> list[dict | None]:
     for c, r in zip(chiavi, righe):
         blocchi.setdefault(c, []).append(r)
     viste = set()
+    i_d = _indice(h, "Data Protocollo Graduatoria")
     for c, r in zip(chiavi, righe):
         meta.append({"chiave": c, "numero_bando": norm_numero_bando(_testo(r[i_b])), "impronta": _impronta(blocchi[c]), "prima": c not in viste,
-                     "righe_blocco": len(blocchi[c])})
+                     "righe_blocco": len(blocchi[c]), "codice": _testo(r[i_b]), "atto": " del ".join(x for x in (
+                         _protocollo_di(r[i_p]) if i_p is not None else "", _testo(r[i_d]) if i_d is not None else "") if x)})
         viste.add(c)
     return meta
 
@@ -183,11 +201,16 @@ def vista(conn, m: dict, emails: set[str] | None, fresco: bool = False) -> dict:
                 if x is None:
                     continue
                 c = confermate.get((tipo, x["chiave"]))
-                x["conferma"] = ({**{k: c[k] for k in ("nome", "quando", "sede", "sede_origine")}, "mia": c["email"] in proprie}
-                                 if c and c["impronta"] == x["impronta"] else None)
+                # una segnalazione («manca qualcosa») vale finché non c'è una conferma; una conferma finché la riga non cambia
+                valida = c and (c["esito"] == "manca" or c["impronta"] == x["impronta"])
+                x["conferma"] = ({**{k: c[k] for k in ("nome", "quando", "sede", "sede_origine", "esito", "tipologia", "nota")},
+                                  "mia": c["email"] in proprie} if valida else None)
+                if x["conferma"] and tipo == "scorrimenti" and c["tipologia"]:
+                    x["conferma"]["tipologia_diversa"] = c["tipologia"] != x.get("tipologia_file")
                 x["rdp"] = [p["nome"] for p in rdp.get(x["numero_bando"], [])]
                 x["mia"] = miei is not None and x["numero_bando"] in miei
-                x["puo"] = tipo == "scorrimenti" and x["mia"]  # solo gli scorrimenti si confermano, dall'RdP del bando
+                bandi = foglio["nome"] in FOGLI_BANDI
+                x["puo"] = x["mia"] and not bandi  # scorrimenti e graduatorie dei suoi bandi; i bandi pubblicati no
                 if tipo == "graduatorie":
                     prot = x["chiave"].rsplit("|", 1)[-1]
                     testi = anomalie.get((x["numero_bando"], prot)) or anomalie.get((x["numero_bando"], None)) or []
@@ -196,27 +219,40 @@ def vista(conn, m: dict, emails: set[str] | None, fresco: bool = False) -> dict:
                     if x["prima"]:
                         conteggi["graduatorie"] += 1
                         conteggi["graduatorie_allineate"] += not testi
-                elif x["prima"]:
+                if x["prima"] and not bandi:
                     conteggi["righe"] += 1
-                    conteggi["confermate"] += bool(x["conferma"])
+                    conteggi["confermate"] += bool(x["conferma"] and x["conferma"]["esito"] == "confermata")
+                    conteggi["segnalate"] = conteggi.get("segnalate", 0) + bool(x["conferma"] and x["conferma"]["esito"] == "manca")
                     conteggi["mie"] += x["puo"]
                     conteggi["mie_confermate"] += bool(x["puo"] and x["conferma"])
                 if miei is not None and not x["mia"]:  # fuori dai suoi bandi: niente dati personali
+                    x["persona"] = "•••" if x.get("persona") else x.get("persona")
+                    if x["conferma"]:
+                        x["conferma"]["nota"] = None
                     for k in personali:
                         if riga[k] not in (None, ""):
                             riga[k] = "•••"
             foglio["meta"] = meta
+    conteggi.setdefault("segnalate", 0)
     risposta = {"file": dati["file"], "conteggi_conferme": conteggi, "conteggi": dati["conteggi"]}
     if emails is None:
         risposta["controlli"] = dati["controlli"]
+    risposta["mancanti"] = mancanti(conn, m["mese"], None if emails is None else miei, emails)
     return risposta
+
+
+def mancanti(conn, mese: str, bandi: set[str] | None, emails: set[str] | None = None) -> list[dict]:
+    """Le segnalazioni «manca qualcosa» di un bando intero (uno scorrimento o una graduatoria che nel file non c'è)."""
+    return [{**{k: r[k] for k in ("id", "file", "numero_bando", "nome", "quando", "nota")}, "mia": bool(emails and r["email"] in emails)} for r in conn.execute(
+        "SELECT * FROM conferma_riga WHERE mese = ? AND chiave LIKE 'm|%' AND annullata_il IS NULL ORDER BY id", (mese,))
+        if bandi is None or r["numero_bando"] in bandi]
 
 
 def _riga_della_chiave(conn, m: dict, tipo: str, chiave: str) -> dict | None:
     for foglio in _file_compilati(conn, m, False)["file"][tipo]["fogli"]:
         for x in _meta_foglio(foglio["nome"], foglio):
             if x and x["chiave"] == chiave and x["prima"]:
-                return x
+                return {**x, "bandi": foglio["nome"] in FOGLI_BANDI}
     return None
 
 
@@ -229,23 +265,40 @@ def nome_di(conn, email: str, utente: str | None = None) -> str:
 
 
 def conferma(conn, m: dict, emails: set[str], dati: dict, utente: str | None = None) -> dict:
-    """Conferma una riga di scorrimento (e la sede), solo un RdP del bando e solo a monitoraggio aperto."""
+    """Conferma una riga (scorrimento: con la tipologia e la sede; graduatoria: tutto il blocco) o segnala che manca qualcosa
+    (esito «manca», con una nota; chiave «m|numero bando» se manca del tutto un atto). Solo un RdP del bando, a monitoraggio aperto."""
     if m["stato"] != "aperto":
         raise PermissionError("Il monitoraggio è chiuso: le conferme non si possono più cambiare")
     tipo, chiave = dati.get("file"), str(dati.get("chiave") or "")
     if tipo not in FILE or not chiave:
         raise ValueError("Riga non indicata")
-    if tipo == "graduatorie":
-        raise PermissionError("Graduatorie e bandi non si confermano: basta che siano allineati")
-    x = _riga_della_chiave(conn, m, tipo, chiave)
+    esito = dati.get("esito") or "confermata"
+    if esito not in ESITI:
+        raise ValueError("Esito non valido")
+    nota = " ".join(str(dati.get("nota") or "").split())[:1000] or None
+    if esito == "manca" and not nota:
+        raise ValueError("Scrivi che cosa manca o non torna")
+    if chiave.startswith("m|"):  # manca del tutto uno scorrimento o una graduatoria del bando
+        numero = norm_numero_bando(chiave[2:]) or chiave[2:]
+        x = {"numero_bando": numero, "impronta": "", "prima": True}
+        chiave, esito = f"m|{numero}|{_adesso()}", "manca"
+    else:
+        x = _riga_della_chiave(conn, m, tipo, chiave)
     if not x:
         raise LookupError("La riga non c'è più nel file: ricarica la pagina")
+    if x.get("bandi"):
+        raise PermissionError("I bandi pubblicati non si confermano")
     persone = rdp_per_bando(conn).get(x["numero_bando"], [])
     email = next((p["email"] for p in persone if p["email"] in emails), None)
     if not email:
         raise PermissionError("Puoi confermare solo le righe dei bandi di cui sei RdP")
+    tipologia = None
+    if tipo == "scorrimenti" and esito == "confermata" and not chiave.startswith("m|"):
+        tipologia = dati.get("tipologia") or x.get("tipologia_file")
+        if tipologia not in TIPOLOGIE:
+            raise ValueError("Indica se è uno scorrimento o un subentro")
     sede, origine = None, None
-    if tipo == "scorrimenti":
+    if tipo == "scorrimenti" and esito == "confermata" and not chiave.startswith("m|"):
         origine = dati.get("sede_origine") or "pdf"
         if origine not in ORIGINI_SEDE:
             raise ValueError("Origine della sede non valida")
@@ -256,9 +309,10 @@ def conferma(conn, m: dict, emails: set[str], dati: dict, utente: str | None = N
             uguale = next((s for s in strutture.elenco(conn) if s.lower() == sede.lower()), None)
             if uguale:
                 sede, origine = uguale, "lista"
-    conn.execute("INSERT INTO conferma_riga (mese, file, chiave, impronta, numero_bando, email, nome, quando, sede, sede_origine) "
-                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                 (m["mese"], tipo, chiave, x["impronta"], x["numero_bando"], email, nome_di(conn, email, utente), _adesso(), sede, origine))
+    conn.execute("INSERT INTO conferma_riga (mese, file, chiave, impronta, numero_bando, email, nome, quando, sede, sede_origine, esito, tipologia, nota) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (m["mese"], tipo, chiave, x["impronta"], x["numero_bando"], email, nome_di(conn, email, utente), _adesso(), sede, origine,
+                  esito, tipologia, nota))
     if origine in ("lista", "mano"):
         svuota_cache(m["mese"])  # la sede cambia il file
     return {"ok": True}
@@ -268,7 +322,11 @@ def annulla(conn, m: dict, emails: set[str], dati: dict) -> bool:
     """Annulla la propria conferma della riga."""
     if m["stato"] != "aperto":
         raise PermissionError("Il monitoraggio è chiuso")
-    c = valide(conn, m["mese"]).get((dati.get("file"), str(dati.get("chiave") or "")))
+    if dati.get("id"):  # una segnalazione «manca qualcosa» del bando
+        r = conn.execute("SELECT * FROM conferma_riga WHERE id = ? AND mese = ? AND annullata_il IS NULL", (int(dati["id"]), m["mese"])).fetchone()
+        c = dict(r) if r else None
+    else:
+        c = valide(conn, m["mese"]).get((dati.get("file"), str(dati.get("chiave") or "")))
     if not c or c["email"] not in emails:
         raise PermissionError("Puoi annullare solo una tua conferma")
     conn.execute("UPDATE conferma_riga SET annullata_il = ? WHERE id = ?", (_adesso(), c["id"]))

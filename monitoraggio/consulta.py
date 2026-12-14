@@ -212,8 +212,25 @@ def file_del_mese(conn, v: Visitatore, mese: str) -> dict | None:
     if v.senza_bandi:
         return {"file": None}
     emails = None if (v.tutto and v.punteggi) else set(v.emails)  # dirigenti: tutto, senza conferme
+    # in anteprima i pulsanti si vedono ma sono disattivati (richiesta del 2026-12-14: l'amministratore deve capire cosa vede l'RdP)
     return {**conferme.vista(conn, m, emails), "stato": m["stato"], "titolo": comunicazioni.titolo_mese(m["mese_dati"]),
-            "puo_confermare": emails is not None and not v.anteprima}
+            "puo_confermare": emails is not None, "anteprima": bool(v.anteprima)}
+
+
+def da_confermare(conn, v: Visitatore) -> dict:
+    """Per il banner (richiesta del 2026-12-14): nei monitoraggi in corso, quante righe dei suoi bandi (scorrimenti e graduatorie)
+    l'RdP deve ancora confermare; il link porta al riepilogo del monitoraggio."""
+    if v.senza_bandi or (v.tutto and v.punteggi):
+        return {"monitoraggi": []}
+    voci = []
+    for m in mensile.elenco(conn):
+        if m["stato"] != "aperto":
+            continue
+        c = conferme.vista(conn, m, set(v.emails))["conteggi_conferme"]
+        if c["mie"]:
+            voci.append({"mese": m["mese"], "titolo": comunicazioni.titolo_mese(m["mese_dati"]), "da_confermare": c["mie"] - c["mie_confermate"],
+                         "totale": c["mie"]})
+    return {"monitoraggi": voci}
 
 
 def _conferma(v: Visitatore | None, mese: str, annulla: bool, utente: str | None = None):
@@ -313,6 +330,11 @@ def crea_blueprint_consulta(protezione=lambda f: f, intestazioni_sol=lambda: Non
     @protezione
     def api_monitoraggio(mese: str):
         return _rispondi(chi(), monitoraggio, mese)
+
+    @bp.get("/api/consulta/da-confermare")
+    @protezione
+    def api_da_confermare():
+        return _rispondi(chi(), da_confermare)
 
     @bp.get("/api/consulta/monitoraggi/<mese>/file")
     @protezione
@@ -419,6 +441,13 @@ def api_area_monitoraggi():
 @portale.serve_referente
 def api_area_monitoraggio(mese: str):
     return _rispondi(_visitatore_area(), monitoraggio, mese)
+
+
+@bp_area.get("/api/area-referenti/consulta/da-confermare")
+@portale.solo_se_attiva
+@portale.serve_referente
+def api_area_da_confermare():
+    return _rispondi(_visitatore_area(), da_confermare)
 
 
 @bp_area.get("/api/area-referenti/consulta/monitoraggi/<mese>/file")

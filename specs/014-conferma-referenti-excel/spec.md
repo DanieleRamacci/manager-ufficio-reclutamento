@@ -6,7 +6,13 @@
 
 **Status**: Realizzata il 2026-12-14 («procedi a implementare così vediamo come va»), da provare sul monitoraggio di novembre 2026. Per D1 è applicata la proposta (file intero in pagina, nominativi e dati personali solo sulle righe dei propri bandi, niente download per i referenti), in attesa di conferma esplicita.
 
-**Decisioni successive (2026-12-14)**: «per le graduatorie mi basta sapere se ci sono anomalie o se tutto è allineato». Si confermano solo gli scorrimenti, dagli RdP del bando. Graduatorie e bandi pubblicati non si confermano: ogni graduatoria e ogni bando ha una colonna «Stato», con «allineato» oppure il numero di anomalie e il loro elenco (gli stessi controlli di «Da controllare prima di scaricare»). Il dettaglio, che può contenere nominativi, lo vedono l'ufficio e gli RdP del bando; gli altri referenti vedono solo il numero.
+**Decisioni successive (2026-12-14)**:
+- Per l'ufficio, graduatorie e bandi hanno una colonna «Stato»: «allineato» oppure il numero di anomalie e il loro elenco. Il dettaglio, che può contenere nominativi, lo vedono l'ufficio e gli RdP del bando.
+- L'RdP conferma uno per uno gli scorrimenti dei suoi bandi, dicendo se è uno scorrimento o un subentro (un riscontro in più oltre al file della segreteria), e ogni graduatoria (protocollo, numero e nomi dei candidati). I bandi pubblicati non si confermano.
+- Al posto della conferma l'RdP può segnalare «manca qualcosa» con una nota, anche per un atto che manca del tutto nel file. L'ufficio vede le segnalazioni nel riepilogo.
+- La nota «subentro da indicare nel file scorrimenti» è tolta: il subentro lo dice il file della segreteria e lo conferma l'RdP.
+- Nelle pagine dei referenti un banner dice quante righe dei loro bandi devono ancora confermare e porta al riepilogo del monitoraggio.
+- In anteprima i pulsanti si vedono, disattivati.
 
 **Dove**: nella pagina del monitoraggio (area referenti e sito), scheda «File da inviare e conferme»; per l'ufficio, colonna «Conferma» nei file mostrati in «Riepilogo e revisione». Codice: `monitoraggio/conferme.py`, rotte in `monitoraggio/consulta.py`, vista in `App.vistaExcel`.
 

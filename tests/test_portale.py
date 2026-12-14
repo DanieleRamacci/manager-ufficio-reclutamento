@@ -206,7 +206,8 @@ def _ammesse(mese):
     return {"/referenti", "/referenti/stato", "/referenti/monitoraggi", f"/referenti/monitoraggi/{mese}", "/referenti/profili",
             "/api/area-referenti/bandi", "/api/area-referenti/chi", "/api/area-referenti/consulta/stato", "/api/area-referenti/consulta/monitoraggi",
             f"/api/area-referenti/consulta/monitoraggi/{mese}", "/monitoraggio/app.css", "/monitoraggio/app.js",
-            f"/api/area-referenti/consulta/monitoraggi/{mese}/file", "/api/area-referenti/consulta/strutture"}  # spec 014
+            f"/api/area-referenti/consulta/monitoraggi/{mese}/file", "/api/area-referenti/consulta/strutture",  # spec 014
+            "/api/area-referenti/consulta/da-confermare"}
 
 
 def test_il_referente_apre_solo_le_pagine_dell_area(area):
@@ -563,3 +564,14 @@ def test_area_file_del_mese_e_conferme(area):
     assert c.post(f"/api/area-referenti/consulta/monitoraggi/{mese}/conferma", json={"file": "xx", "chiave": "a"}).status_code == 400
     assert c.post(f"/api/area-referenti/consulta/monitoraggi/{mese}/conferma/annulla", json={"file": "scorrimenti", "chiave": "s|nessuno"}).status_code == 403
     assert isinstance(c.get("/api/area-referenti/consulta/strutture").get_json()["strutture"], list)
+
+
+def test_area_banner_da_confermare(area):
+    """Il banner delle conferme: nei monitoraggi in corso quante righe dei suoi bandi l'RdP deve ancora confermare."""
+    admin, mese, inviati = area
+    c = _entra(admin, inviati, ANNA)
+    d = c.get("/api/area-referenti/consulta/da-confermare").get_json()
+    assert isinstance(d["monitoraggi"], list)
+    assert all({"mese", "titolo", "da_confermare", "totale"} <= set(x) for x in d["monitoraggi"])
+    f = c.get(f"/api/area-referenti/consulta/monitoraggi/{mese}/file").get_json()
+    assert f["anteprima"] is False and f["puo_confermare"] is True and "mancanti" in f

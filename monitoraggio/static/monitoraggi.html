@@ -205,13 +205,9 @@
     const idRdp = (p) => p.email || `${p.nome} ${p.cognome}`;
     const opzioniRdp = (persone, scelto) => [...new Map(persone.map(p => [idRdp(p), `${p.cognome || ""} ${p.nome || ""}`.trim() || p.email])).entries()]
       .sort((a, b) => a[1].localeCompare(b[1])).map(([id, nome]) => `<option value="${esc(id)}"${id === scelto ? " selected" : ""}>${esc(nome)}</option>`).join("");
-    // il subentro non è una difformità: si controlla nel file scorrimenti compilato
+    // il subentro non è una difformità: lo dice il file della segreteria e lo conferma l'RdP nella pagina dei referenti (2026-12-14)
     function chipSubentro(r) {
-      if (!r.subentro_atteso) return "";
-      const f = r.file_scorrimenti;
-      return !f ? `<div><span class="pillola p-blu" title="Nel file scorrimenti del mese va indicata la tipologia subentro: si controlla quando ricarichi il file compilato">subentro da indicare nel file scorrimenti</span></div>`
-        : f.subentro_indicato ? `<div><span class="pillola p-ok">subentro indicato nel file</span></div>`
-        : `<div><span class="pillola p-ko" title="${esc(f.trovato ? `Tipologia nel file: ${f.tipologia || "vuota"}` : "Scorrimento non trovato nel file")}">subentro non indicato nel file</span></div>`;
+      return r.subentro_atteso ? `<div><span class="pillola p-blu" title="Subentro secondo il file della segreteria; l'RdP lo conferma (scorrimento o subentro) nel file da inviare">subentro</span></div>` : "";
     }
     function vociRilievi(r) {
       const reg = r.registro;
@@ -731,10 +727,12 @@
         <section><div class="tra"><h2 style="margin:0">File da inviare</h2>
             <div class="riga"><a class="pulsante primario" id="scarica-scorrimenti-compilato" href="${scarica.scorrimenti}">Scarica scorrimenti</a><a class="pulsante primario" id="scarica-graduatorie-compilato" href="${scarica.graduatorie}">Scarica graduatorie e bandi</a></div></div>
           <p class="muted small">Compilati dal software con quello che risulta nel monitoraggio, senza evidenziazioni né note: qui sotto si vedono come si scaricano, foglio per foglio.
-            Negli scorrimenti la colonna «Conferma» dice chi tra gli RdP del bando ha confermato la riga dalla pagina dei referenti («sede cambiata» se ha scelto un'altra sede di assegnazione, che va nel file al posto di quella letta dal provvedimento)${v.conteggi_conferme ? `: <b>${v.conteggi_conferme.confermate} su ${v.conteggi_conferme.righe}</b>` : ""}.
-            Graduatorie e bandi non si confermano: la colonna «Stato» dice se sono allineati o quali anomalie ci sono${v.conteggi_conferme ? ` (<b>${v.conteggi_conferme.graduatorie_allineate} allineati su ${v.conteggi_conferme.graduatorie}</b>)` : ""}.</p>
+            Gli RdP confermano dalla loro pagina ogni scorrimento (dicendo se è scorrimento o subentro, ed eventualmente cambiando la sede di assegnazione, che va nel file al posto di quella letta dal provvedimento) e ogni graduatoria, oppure segnalano che manca qualcosa: la colonna lo mostra con il nome${v.conteggi_conferme ? ` (<b>${v.conteggi_conferme.confermate} confermate e ${v.conteggi_conferme.segnalate} segnalate su ${v.conteggi_conferme.righe}</b>)` : ""}.
+            Per graduatorie e bandi la colonna dice anche se sono allineati con il file della segreteria o quali anomalie ci sono${v.conteggi_conferme ? ` (<b>${v.conteggi_conferme.graduatorie_allineate} graduatorie allineate su ${v.conteggi_conferme.graduatorie}</b>)` : ""}.</p>
           <div class="schede" role="tablist" style="margin:8px 0">${[["scorrimenti", `Scorrimenti (${k.persone_scorrimenti})`], ["graduatorie", `Graduatorie e bandi (${k.graduatorie + k.graduatorie_mobilita} graduatorie, ${k.bandi + k.mobilita} bandi)`]].map(([x, t]) =>
             `<button type="button" role="tab" data-file-vista="${x}" aria-selected="${stato.fileVista === x}">${t}</button>`).join("")}</div>
+          ${(v.mancanti || []).length ? `<div class="avviso" style="margin:8px 0"><b>Atti che mancano nel file, segnalati dagli RdP</b><ul class="small" style="margin:4px 0 0 18px;padding:0">${v.mancanti.map(x =>
+            `<li>${esc(x.numero_bando)} · ${x.file === "scorrimenti" ? "scorrimento" : "graduatoria"} · ${esc(x.nome)} il ${ora(x.quando)}: ${esc(x.nota || "")}</li>`).join("")}</ul></div>` : ""}
           <div class="small muted" id="nome-file-vista"></div><div id="vista-file"></div></section>
         <section><h2>Revisione ${rev ? `<span class="pillola p-blu">in revisione dal ${ora(rev)}</span>` : ""}</h2>
           <p class="muted small">Coordinatori e persone dell'ufficio ricevono questo testo, il link alla pagina del monitoraggio e la tabella dei totali (senza nominativi). Il monitoraggio resta modificabile e si chiude come sempre.</p>

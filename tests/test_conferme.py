@@ -97,17 +97,53 @@ def test_istituti_dal_sito_cnr(db):
                                                                      ("IMEM", "Torino", "sede secondaria")]
 
 
-def test_graduatorie_e_bandi_non_si_confermano_hanno_lo_stato(db, mese):
-    """Decisione dell'utente del 2026-12-14: per graduatorie e bandi basta sapere se sono allineati o ci sono anomalie."""
+def test_rdp_conferma_la_graduatoria_bandi_solo_stato(db, mese):
+    """Decisioni del 2026-12-14: l'RdP conferma ogni graduatoria dei suoi bandi; graduatorie e bandi hanno lo stato
+    (allineato o anomalie); i bandi pubblicati non si confermano."""
     v = conferme.vista(db, mese, {"anna.rossi@cnr.it"})
     f = next(x for x in v["file"]["graduatorie"]["fogli"] if x["nome"] == "Graduatorie pubblicate")
     x = next(x for x in f["meta"] if x and x["prima"])
-    assert not x["puo"] and x["n_anomalie"] >= 1  # nel file della segreteria c'è solo il vincitore
+    assert x["puo"] and x["n_anomalie"] >= 1  # nel file della segreteria c'è solo il vincitore
     assert any("Verdi Inventato" in t for t in x["anomalie"])  # il suo bando: vede il dettaglio
     assert v["conteggi_conferme"]["graduatorie"] >= 1 and v["conteggi_conferme"]["graduatorie_allineate"] == 0
-    with pytest.raises(PermissionError):
-        conferme.conferma(db, mese, {"anna.rossi@cnr.it"}, {"file": "graduatorie", "chiave": x["chiave"]})
+    conferme.conferma(db, mese, {"anna.rossi@cnr.it"}, {"file": "graduatorie", "chiave": x["chiave"]})
+    v = conferme.vista(db, mese, None)
+    y = next(y for f in v["file"]["graduatorie"]["fogli"] if f["nome"] == "Graduatorie pubblicate" for y in f["meta"] if y and y["prima"])
+    assert y["conferma"]["nome"] == "Anna Rossi" and y["conferma"]["esito"] == "confermata"
+    bandi = [y for f in v["file"]["graduatorie"]["fogli"] if f["nome"] in conferme.FOGLI_BANDI for y in (f["meta"] or []) if y]
+    assert all(not y["puo"] for y in bandi)
     # chi non è RdP del bando vede quante anomalie ci sono, non il dettaglio (può avere nominativi)
     altro = conferme.vista(db, mese, {"altro@cnr.it"})
-    y = next(y for f in altro["file"]["graduatorie"]["fogli"] if f["nome"] == "Graduatorie pubblicate" for y in f["meta"] if y and y["prima"])
-    assert y["n_anomalie"] == x["n_anomalie"] and y["anomalie"] == []
+    z = next(z for f in altro["file"]["graduatorie"]["fogli"] if f["nome"] == "Graduatorie pubblicate" for z in f["meta"] if z and z["prima"])
+    assert z["n_anomalie"] == x["n_anomalie"] and z["anomalie"] == [] and not z["puo"]
+
+
+def test_scorrimento_confermato_come_subentro_e_manca_qualcosa(db, mese):
+    """L'RdP dice se è scorrimento o subentro (oltre al file della segreteria) e può segnalare che manca qualcosa."""
+    righe = _righe_scorrimenti(conferme.vista(db, mese, {"anna.rossi@cnr.it"}))
+    sub = next(x for _, x in righe if x["tipologia_file"] == "subentro")  # 488100 è un subentro nel file della segreteria
+    scorr = next(x for _, x in righe if x["tipologia_file"] == "scorrimento")
+    with pytest.raises(ValueError):
+        conferme.conferma(db, mese, {"anna.rossi@cnr.it"}, {"file": "scorrimenti", "chiave": scorr["chiave"], "tipologia": "altro"})
+    conferme.conferma(db, mese, {"anna.rossi@cnr.it"}, {"file": "scorrimenti", "chiave": scorr["chiave"], "tipologia": "subentro"})
+    conferme.conferma(db, mese, {"anna.rossi@cnr.it"}, {"file": "scorrimenti", "chiave": sub["chiave"], "tipologia": "subentro"})
+    with pytest.raises(ValueError):  # senza nota no
+        conferme.conferma(db, mese, {"bruno.verdi@cnr.it"}, {"file": "scorrimenti", "chiave": "m|367.601", "esito": "manca"})
+    conferme.conferma(db, mese, {"bruno.verdi@cnr.it"}, {"file": "scorrimenti", "chiave": "m|367.601", "esito": "manca",
+                                                         "nota": "manca lo scorrimento prot. 499999 del 28/11"})
+    v = conferme.vista(db, mese, None)
+    per = {x["chiave"]: x["conferma"] for _, x in _righe_scorrimenti(v)}
+    assert per[scorr["chiave"]]["tipologia"] == "subentro" and per[scorr["chiave"]]["tipologia_diversa"] is True
+    assert per[sub["chiave"]]["tipologia_diversa"] is False
+    assert [(x["numero_bando"], x["nome"]) for x in v["mancanti"]] == [("367.601", "Bruno Verdi")]
+    # una riga segnalata: esito «manca» con la nota
+    conferme.conferma(db, mese, {"anna.rossi@cnr.it"}, {"file": "scorrimenti", "chiave": scorr["chiave"], "esito": "manca", "nota": "data sbagliata"})
+    c = next(x["conferma"] for _, x in _righe_scorrimenti(conferme.vista(db, mese, None)) if x["chiave"] == scorr["chiave"])
+    assert c["esito"] == "manca" and c["nota"] == "data sbagliata"
+    assert conferme.vista(db, mese, {"anna.rossi@cnr.it"})["conteggi_conferme"]["segnalate"] == 1
+    # annulla la segnalazione del bando: solo chi l'ha fatta
+    id_ = conferme.vista(db, mese, None)["mancanti"][0]["id"]
+    with pytest.raises(PermissionError):
+        conferme.annulla(db, mese, {"anna.rossi@cnr.it"}, {"id": id_})
+    conferme.annulla(db, mese, {"bruno.verdi@cnr.it"}, {"id": id_})
+    assert conferme.vista(db, mese, None)["mancanti"] == []
