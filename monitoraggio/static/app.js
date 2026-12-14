@@ -238,6 +238,33 @@ window.App = (() => {
       ${tip ? `<p class="small" style="margin:6px 0 0">Scorrimenti per tipologia indicata nel file: ${tip}</p>` : ""}`;
   }
 
+  // Riepilogo e revisione (spec 011): scorrimenti e graduatorie che mancano o non tornano nei file del mese.
+  // Usato dall'amministratore (con «Chiedi verifica» in `azione`) e dalla segreteria (sola lettura). Sezione vuota se il file non è caricato.
+  function sezioniVerifica(r, azione = () => "") {
+    const STATI = { manca: ["p-ko", "manca"], da_verificare: ["p-warn", "da verificare"], solo_file: ["p-warn", "solo nel file"], ok: ["p-ok", "c'è"] };
+    const sfondo = { manca: "background:var(--ko-bg)", solo_file: "background:var(--warn-bg)" };
+    const riga = (x, file, persone) => `<tr style="${sfondo[x.stato] || ""}"><td><span class="pillola ${STATI[x.stato][0]}">${STATI[x.stato][1]}</span></td><td>${esc(x.codice || "")}</td>
+      <td class="mono small">${esc(x.protocollo || "")}</td><td>${esc(dataIt(x.data))}</td><td class="small">${esc(x.gruppo || "")}</td><td class="small">${persone(x)}</td>
+      <td>${x.gravi.length ? `<ul class="rilievi">${x.gravi.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}</td>
+      <td class="small">${x.rdp.map(p => esc([p.nome, p.cognome].filter(Boolean).join(" ") || p.email)).join("<br>")}</td>
+      <td>${x.richiesta ? `<div class="small"><span class="pillola ${x.richiesta.esito === "inviata" ? "p-ok" : "p-blu"}">${x.richiesta.esito === "inviata" ? "richiesta inviata" : "inviata in prova"}</span><div class="muted">${ora(x.richiesta.quando)}</div></div>` : ""}${azione(x, file)}</td></tr>`;
+    const testa = `<thead><tr><th>Stato</th><th>Bando</th><th>Prot.</th><th>Data</th><th>Gruppo</th><th>Persone</th><th>Cosa non torna</th><th>RdP</th><th></th></tr></thead>`;
+    const conteggio = (c) => `<span class="small">c'è ${c.ok + c.da_verificare} · <b style="color:var(--ko)">mancano ${c.manca}</b> · solo nel file ${c.solo_file} · <b>totale ${c.totale}</b>${c.da_verificare ? ` <span class="muted">(${c.da_verificare} con dati da verificare)</span>` : ""}</span>`;
+    const personeS = (x) => [x.nominativi ? `nel file ${x.nominativi}` : "", x.persone_segreteria ? `segreteria ${x.persone_segreteria}` : "", x.persone_sol ? `SOL ${x.persone_sol}` : ""].filter(Boolean).join(" · ");
+    const personeG = (x) => [x.candidati ? `SOL ${x.candidati}` : "", x.persone_segreteria ? `segreteria ${x.persone_segreteria}` : ""].filter(Boolean).join(" · ");
+    const sezioneScorrimenti = !r.file.scorrimenti.caricato ? "" : r.scorrimenti_per_tipologia.map(gr =>
+      `<h3 style="margin:14px 0 4px">${esc(gr.nome)} ${conteggio(gr.conteggi)}</h3><div class="scroll"><table style="min-width:1100px">${testa}<tbody>${gr.righe.map(x => riga(x, "scorrimenti", personeS)).join("")}</tbody></table></div>`).join("")
+      + (r.conteggi_bando.length ? `<h3 style="margin:14px 0 4px">Bandi con più scorrimenti nel file di quanti risultano dalla segreteria e da URP</h3><div class="scroll"><table><thead><tr><th>Bando</th><th>Nel file</th><th>Segreteria e URP</th></tr></thead><tbody>
+        ${r.conteggi_bando.map(c => `<tr style="background:var(--warn-bg)"><td>${esc(c.numero_bando)}</td><td>${c.scorrimenti_file} scorrimenti, di cui ${c.subentri_file} subentri</td><td>${c.scorrimenti_rif} scorrimenti, di cui ${c.subentri_rif} subentri</td></tr>`).join("")}</tbody></table></div>` : "");
+    const gc = r.graduatorie.reduce((c, x) => ({ ...c, [x.stato]: (c[x.stato] || 0) + 1, totale: c.totale + 1 }), { ok: 0, da_verificare: 0, manca: 0, solo_file: 0, totale: 0 });
+    const sezioneGraduatorie = !r.file.graduatorie.caricato ? ""
+      : `<p>${conteggio(gc)}</p><div class="scroll"><table style="min-width:1100px">${testa}<tbody>${r.graduatorie.map(x => riga(x, "graduatorie", personeG)).join("")}</tbody></table></div>`;
+    const minori = r.minori.length ? `<details style="margin-top:6px"><summary><b>Errori minori</b> <span class="muted">(${r.minori.reduce((n, x) => n + x.minori.length, 0)} su ${r.minori.length} atti)</span> — nomi scritti diversi (vale il nome di Selezioni Online), posizioni e punteggi, foglio o bando scritto male, dati non ancora aggiornati su SOL</summary>
+        <div class="scroll"><table><thead><tr><th>File</th><th>Bando</th><th>Prot.</th><th>Errori minori</th></tr></thead><tbody>${r.minori.map(x => `<tr><td class="small">${x.file === "scorrimenti" ? "Scorrimenti" : "Graduatorie"}</td><td>${esc(x.codice || "")}</td><td class="mono small">${esc(x.protocollo || "")}</td>
+        <td><ul class="rilievi">${x.minori.map(p => `<li>${esc(p)}</li>`).join("")}</ul></td></tr>`).join("")}</tbody></table></div></details>` : "";
+    return { sezioneScorrimenti, sezioneGraduatorie, minori };
+  }
+
   // Di cosa è fatto il totale della scheda «Tutti»: i subentri sono già tra gli scorrimenti, le rettifiche non hanno una scheda.
   function scomposizioneAtti(righe) {
     const n = (f) => righe.filter(f).length, plurale = (k, uno, molti) => `${k} ${k === 1 ? uno : molti}`;
@@ -339,5 +366,5 @@ window.App = (() => {
     ];
   }
 
-  return { $, esc, ora, dataIt, MESI, TIPOLOGIE, ATTI, ATTI_CON_SCHEDA, esportaExcel, colonneAtti, chipControllo, STATI_DESERTO, ORDINE_DESERTI, pillolaDeserto, chiama, json, toast, partiComunicazione, scomposizioneAtti, tabellaTotali, apriFinestra, chiudiFinestra, avvisoAttesa, chipTipologia, cellaFonte, cellaRdp, collegaRdp, copia, celleCandidati, collegaCandidati, contieneTesto, pannelloCandidati, testataArea, dividiPerSede, sediDellaRiga, elencoRilievi };
+  return { $, esc, ora, dataIt, MESI, TIPOLOGIE, ATTI, ATTI_CON_SCHEDA, esportaExcel, colonneAtti, chipControllo, STATI_DESERTO, ORDINE_DESERTI, pillolaDeserto, chiama, json, toast, partiComunicazione, scomposizioneAtti, tabellaTotali, sezioniVerifica, apriFinestra, chiudiFinestra, avvisoAttesa, chipTipologia, cellaFonte, cellaRdp, collegaRdp, copia, celleCandidati, collegaCandidati, contieneTesto, pannelloCandidati, testataArea, dividiPerSede, sediDellaRiga, elencoRilievi };
 })();

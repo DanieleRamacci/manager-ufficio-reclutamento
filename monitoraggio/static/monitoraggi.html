@@ -681,42 +681,23 @@
         <div class="scelta"><b>File scorrimenti</b> (modello compilato)<div style="margin:6px 0">${esito(s)}</div>${mancanti(s)}${info(s.caricato)}${modulo(`/api/monitoraggi/${m.mese}/scorrimenti-compilato`, ".xlsx", "File scorrimenti compilato")}</div>`;
       // ogni riga: rossa se manca, arancione se è solo nel file; «Chiedi verifica» agli RdP del bando
       const richieste = [];
-      const STATI = { manca: ["p-ko", "manca"], da_verificare: ["p-warn", "da verificare"], solo_file: ["p-warn", "solo nel file"], ok: ["p-ok", "c'è"] };
-      const sfondo = { manca: "background:var(--ko-bg)", solo_file: "background:var(--warn-bg)" };
-      const riga = (x, file, persone) => {
-        let azione = "";
-        if (x.chiave && !chiuso && x.stato !== "ok") { richieste.push({ file, chiave: x.chiave }); azione = `<button type="button" class="piccolo solo-admin" data-chiedi="${richieste.length - 1}">Chiedi verifica</button>`; }
-        return `<tr style="${sfondo[x.stato] || ""}"><td><span class="pillola ${STATI[x.stato][0]}">${STATI[x.stato][1]}</span></td><td>${esc(x.codice || "")}</td>
-          <td class="mono small">${esc(x.protocollo || "")}</td><td>${esc(dataIt(x.data))}</td><td class="small">${esc(x.gruppo || "")}</td><td class="small">${persone(x)}</td>
-          <td>${x.gravi.length ? `<ul class="rilievi">${x.gravi.map(p => `<li>${esc(p)}</li>`).join("")}</ul>` : ""}</td>
-          <td class="small">${x.rdp.map(p => esc([p.nome, p.cognome].filter(Boolean).join(" ") || p.email)).join("<br>")}</td>
-          <td>${x.richiesta ? `<div class="small"><span class="pillola ${x.richiesta.esito === "inviata" ? "p-ok" : "p-blu"}">${x.richiesta.esito === "inviata" ? "richiesta inviata" : "inviata in prova"}</span><div class="muted">${ora(x.richiesta.quando)}</div></div>` : ""}${azione}</td></tr>`;
-      };
-      const testa = `<thead><tr><th>Stato</th><th>Bando</th><th>Prot.</th><th>Data</th><th>Gruppo</th><th>Persone</th><th>Cosa non torna</th><th>RdP</th><th></th></tr></thead>`;
-      const conteggio = (c) => `<span class="small">c'è ${c.ok + c.da_verificare} · <b style="color:var(--ko)">mancano ${c.manca}</b> · solo nel file ${c.solo_file} · <b>totale ${c.totale}</b>${c.da_verificare ? ` <span class="muted">(${c.da_verificare} con dati da verificare)</span>` : ""}</span>`;
-      const personeS = (x) => [x.nominativi ? `nel file ${x.nominativi}` : "", x.persone_segreteria ? `segreteria ${x.persone_segreteria}` : "", x.persone_sol ? `SOL ${x.persone_sol}` : ""].filter(Boolean).join(" · ");
-      const personeG = (x) => [x.candidati ? `SOL ${x.candidati}` : "", x.persone_segreteria ? `segreteria ${x.persone_segreteria}` : ""].filter(Boolean).join(" · ");
-      const sezioneScorrimenti = !s.caricato ? `<p class="muted small">Carica il file scorrimenti compilato.</p>` : r.scorrimenti_per_tipologia.map(gr =>
-        `<h3 style="margin:14px 0 4px">${esc(gr.nome)} ${conteggio(gr.conteggi)}</h3><div class="scroll"><table style="min-width:1100px">${testa}<tbody>${gr.righe.map(x => riga(x, "scorrimenti", personeS)).join("")}</tbody></table></div>`).join("")
-        + (r.conteggi_bando.length ? `<h3 style="margin:14px 0 4px">Bandi con più scorrimenti nel file di quanti risultano dalla segreteria e da URP</h3><div class="scroll"><table><thead><tr><th>Bando</th><th>Nel file</th><th>Segreteria e URP</th></tr></thead><tbody>
-          ${r.conteggi_bando.map(c => `<tr style="background:var(--warn-bg)"><td>${esc(c.numero_bando)}</td><td>${c.scorrimenti_file} scorrimenti, di cui ${c.subentri_file} subentri</td><td>${c.scorrimenti_rif} scorrimenti, di cui ${c.subentri_rif} subentri</td></tr>`).join("")}</tbody></table></div>` : "");
-      const gc = r.graduatorie.reduce((c, x) => ({ ...c, [x.stato]: (c[x.stato] || 0) + 1, totale: c.totale + 1 }), { ok: 0, da_verificare: 0, manca: 0, solo_file: 0, totale: 0 });
-      const sezioneGraduatorie = !g.caricato ? `<p class="muted small">Carica l'estrazione delle graduatorie da Selezioni Online.</p>`
-        : `<p>${conteggio(gc)}</p><div class="scroll"><table style="min-width:1100px">${testa}<tbody>${r.graduatorie.map(x => riga(x, "graduatorie", personeG)).join("")}</tbody></table></div>`;
-      const minori = r.minori.length ? `<details style="margin-top:6px"><summary><b>Errori minori</b> <span class="muted">(${r.minori.reduce((n, x) => n + x.minori.length, 0)} su ${r.minori.length} atti)</span> — nomi scritti diversi (vale il nome di Selezioni Online), posizioni e punteggi, foglio o bando scritto male, dati non ancora aggiornati su SOL</summary>
-          <div class="scroll"><table><thead><tr><th>File</th><th>Bando</th><th>Prot.</th><th>Errori minori</th></tr></thead><tbody>${r.minori.map(x => `<tr><td class="small">${x.file === "scorrimenti" ? "Scorrimenti" : "Graduatorie"}</td><td>${esc(x.codice || "")}</td><td class="mono small">${esc(x.protocollo || "")}</td>
-          <td><ul class="rilievi">${x.minori.map(p => `<li>${esc(p)}</li>`).join("")}</ul></td></tr>`).join("")}</tbody></table></div></details>` : "";
+      const { sezioneScorrimenti, sezioneGraduatorie, minori } = App.sezioniVerifica(r, (x, file) => {
+        if (!x.chiave || chiuso || x.stato === "ok") return "";
+        richieste.push({ file, chiave: x.chiave });
+        return `<button type="button" class="piccolo solo-admin" data-chiedi="${richieste.length - 1}">Chiedi verifica</button>`;
+      });
       const rev = r.revisione.il;
       $("corpo-scheda").innerHTML = `
         <section><h2>File del mese</h2><p class="muted small">Carica le estrazioni delle graduatorie da Selezioni Online (export «Punteggi», .xls: concorsi e mobilità) e il file scorrimenti compilato. Il controllo parte da ciò che risulta nel monitoraggio (file della segreteria, URP, Selezioni Online): ogni graduatoria e ogni scorrimento deve esserci, anche quando manca un intero foglio o gruppo di concorsi. I nomi veri sono quelli di Selezioni Online. I nominativi si vedono solo qui.</p>
           <div class="griglia2">${schede}</div></section>
         <section><h2>Totali del monitoraggio</h2><p class="muted small">Per ogni voce: quanti atti risultano nel monitoraggio e quanti ce ne sono nei file caricati; tra parentesi le persone. È la tabella che vedono coordinatori e persone dell'ufficio.</p>
           ${App.tabellaTotali(r.totali, (codice) => `/monitoraggio/mensili/${encodeURIComponent(m.mese)}?scheda=tutti&cerca=${encodeURIComponent(codice)}`)}</section>
-        <section><h2>Scorrimenti</h2><p class="muted small">Divisi per tipologia. In rosso quelli che risultano a noi e mancano nel file scorrimenti; in arancione quelli che ci sono solo nel file.</p>${sezioneScorrimenti}</section>
-        <section><h2>Graduatorie</h2><p class="muted small">In rosso quelle che risultano a noi (file della segreteria, URP, Selezioni Online) e mancano nell'estrazione da Selezioni Online; in arancione quelle dell'estrazione che non sono nel monitoraggio.</p>${sezioneGraduatorie}${minori}</section>
+        <section><h2>Scorrimenti</h2><p class="muted small">Divisi per tipologia. In rosso quelli che risultano a noi e mancano nel file scorrimenti; in arancione quelli che ci sono solo nel file.</p>${s.caricato ? sezioneScorrimenti : `<p class="muted small">Carica il file scorrimenti compilato.</p>`}</section>
+        <section><h2>Graduatorie</h2><p class="muted small">In rosso quelle che risultano a noi (file della segreteria, URP, Selezioni Online) e mancano nell'estrazione da Selezioni Online; in arancione quelle dell'estrazione che non sono nel monitoraggio.</p>${g.caricato ? sezioneGraduatorie : `<p class="muted small">Carica l'estrazione delle graduatorie da Selezioni Online.</p>`}${minori}</section>
         <section class="solo-admin"><h2>File compilati dal software</h2>
           <div class="riga"><a class="pulsante primario" id="scarica-scorrimenti-compilato" href="/api/monitoraggi/${m.mese}/excel/scorrimenti-compilato">Scorrimenti compilato</a><a class="pulsante primario" id="scarica-graduatorie-compilato" href="/api/monitoraggi/${m.mese}/excel/graduatorie-compilato">Graduatorie e bandi compilato</a></div>
-          <p class="muted small">Pronti da inviare, con quello che risulta nel monitoraggio: senza gli atti esclusi e senza quelli che nel file della segreteria hanno la data di un altro mese. I nominativi sono quelli di Selezioni Online (estrazione «Punteggi», altrimenti l'ultima verifica dei punteggi), confrontati con il file della segreteria. Negli scorrimenti una riga per persona, con la tipologia (scorrimento o subentro); struttura richiedente, protocollo della richiesta e provvedimento DG vengono dal file compilato dai colleghi, se caricato. In testa a ogni file c'è il foglio «Riepilogo» con i numeri del mese (scorrimenti e subentri per foglio; bandi, graduatorie e candidati per profilo); negli scorrimenti dopo ogni bando c'è il suo totale. Le righe dello stesso bando (negli scorrimenti) o della stessa graduatoria formano un blocco, a colori alterni <b style="background:#DDEBF7;padding:0 3px">azzurro</b> e <b style="background:#E2EFDA;padding:0 3px">verde</b>; le graduatorie sono in ordine di graduatoria come su Selezioni Online. In <b style="background:#FFD59E;padding:0 3px">arancione</b> le righe a cui manca qualcosa o che non tornano, con i dati disponibili. I file da consegnare non hanno note; per sapere cosa manca in ogni riga scarica la versione con le note (solo per te): <a id="scorrimenti-con-note" href="/api/monitoraggi/${m.mese}/excel/scorrimenti-compilato?note=1">scorrimenti con le note</a> · <a id="graduatorie-con-note" href="/api/monitoraggi/${m.mese}/excel/graduatorie-compilato?note=1">graduatorie con le note</a>.</p></section>
+          <p class="muted small">Pronti da inviare, con quello che risulta nel monitoraggio: senza gli atti esclusi, senza quelli che nel file della segreteria hanno la data di un altro mese e senza quelli annullati su URP. Negli scorrimenti i nominativi e la tipologia vengono dal file della segreteria (scritti come su Selezioni Online quando è la stessa persona), una riga per persona e il totale dopo ogni bando; un foglio per profilo e livello (CTER 6, COLL.AMM 7, FUNZ 5, OTP 8, OP.AMM 8, DT 1, PT 2, TEC 3, DR 1, PR 2, RIC 3, e uno nuovo se un profilo non ce l'ha); struttura richiedente, protocollo della richiesta e provvedimento DG restano vuoti. Nelle graduatorie i candidati dell'estrazione di Selezioni Online, in ordine di graduatoria. In testa a ogni file il foglio «Riepilogo». I file non hanno evidenziazioni né note: quello che non torna è qui sotto e si sistema nel monitoraggio prima di scaricare.</p>
+          <div id="controlli-file"><p class="muted small">Controlli in caricamento…</p></div></section>
         <section><h2>I file che verranno mandati</h2>
           <div class="riga">${[["graduatorie", "File graduatorie (dall'estrazione)"], ["scorrimenti", "File scorrimenti caricato"]].map(([k, t]) => r.file[k].caricato
             ? `<span><button type="button" data-vedi="${k}">Vedi ${t.toLowerCase()}</button> <a class="pulsante primario" href="/api/monitoraggi/${m.mese}/file-mese/${k}">Scarica</a></span>`
@@ -738,6 +719,7 @@
         catch (err) { toast(err.message); f.querySelector("button").disabled = false; }
       });
       document.querySelectorAll("[data-chiedi]").forEach(b => b.onclick = () => chiediVerifica(richieste[Number(b.dataset.chiedi)]));
+      caricaControlliFile(m.mese);
       document.querySelectorAll("[data-vedi]").forEach(b => b.onclick = () => vediFile(b.dataset.vedi));
       const salva = () => chiama(`/api/monitoraggi/${m.mese}/riepilogo/testo`, corpoJson("PUT", { testo: $("testo-revisione").value }));
       $("salva-testo-revisione").onclick = async () => { try { await salva(); toast("Testo salvato"); } catch (err) { toast(err.message); } };
@@ -750,6 +732,18 @@
       };
       if ($("prova-revisione")) $("prova-revisione").onclick = () => revisione("prova");
       if ($("manda-revisione")) $("manda-revisione").onclick = () => revisione("ufficiale");
+    }
+    // cosa non torna nei file compilati: il file non ha evidenziazioni né note (richiesta del 2026-12-14)
+    async function caricaControlliFile(mese) {
+      const box = $("controlli-file");
+      if (!box) return;
+      let c;
+      try { c = await chiama(`/api/monitoraggi/${mese}/controlli-file`); } catch (err) { box.innerHTML = `<div class="errore">${esc(err.message)}</div>`; return; }
+      const elenco = (titolo, voci) => `<h3 style="margin:12px 0 4px">${titolo} ${voci.length ? `<span class="pillola p-warn">${voci.length} da controllare</span>` : `<span class="pillola p-ok">nessun problema</span>`}</h3>`
+        + (voci.length ? `<div class="scroll"><table><thead><tr><th>Bando</th><th>Prot.</th><th>Data</th><th>Cosa non torna</th></tr></thead><tbody>${voci.map(v =>
+          `<tr><td><a href="/monitoraggio/mensili/${encodeURIComponent(mese)}?scheda=tutti&cerca=${encodeURIComponent(v.codice || "")}">${esc(v.codice || "")}</a></td><td class="mono small">${esc(v.protocollo || "")}</td>
+          <td>${esc(dataIt(v.data))}</td><td><ul class="rilievi">${v.problemi.map(p => `<li>${esc(p)}</li>`).join("")}</ul></td></tr>`).join("")}</tbody></table></div>` : "");
+      box.innerHTML = `<h3 style="margin:14px 0 0">Da controllare prima di scaricare</h3>${elenco("Scorrimenti", c.scorrimenti)}${elenco("Graduatorie e bandi", c.graduatorie)}`;
     }
     async function chiediVerifica(v) {
       const m = stato.m, url = `/api/monitoraggi/${m.mese}/verifica-file/${v.file}/richiesta`;

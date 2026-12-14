@@ -211,7 +211,7 @@ def test_nomi_dei_file():
 
 def test_scorrimenti_vuoto_con_tipologia_e_nota():
     wb = openpyxl.load_workbook(io.BytesIO(excel_mese.excel_scorrimenti()))
-    assert wb.sheetnames == ["CTER 6", "CTER 7", "FUNZ 5", "OTP", "DT", "RIC", "PT"]
+    assert wb.sheetnames == ["CTER 6", "COLL.AMM 7", "FUNZ 5", "OTP 8", "OP.AMM 8", "DT 1", "PT 2", "TEC 3", "DR 1", "PR 2", "RIC 3"]
     for ws in wb.worksheets:
         assert ws["H2"].value == "TIPOLOGIA" and "subentro" in ws["H2"].comment.text and "6 mesi" in ws["H2"].comment.text
         assert ws["I2"].value == "DATA SCORRIMENTO" and "provvedimento di reclutamento" in ws["I2"].comment.text

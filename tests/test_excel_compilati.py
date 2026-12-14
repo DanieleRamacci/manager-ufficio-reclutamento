@@ -41,43 +41,87 @@ def _monitoraggio(db):
     return mensile.leggi(db, m["mese"])
 
 
+def _senza_evidenziazioni(wb):
+    """Il file è pronto da inviare: solo i blocchi azzurro/verde, nessuna nota (richiesta del 2026-12-14)."""
+    for ws in wb.worksheets:
+        for riga in ws.iter_rows(min_row=3):
+            for cella in riga:
+                assert cella.comment is None
+                assert str(cella.fill.fgColor.rgb)[-6:] not in ("FFD59E", "FFF3C4")  # niente arancione né giallo
+
+
 def test_scorrimenti_compilato(db):
     m = _monitoraggio(db)
     # scartato a mano dal monitoraggio: non va nel file
     esclusioni.escludi(db, m["mese"], {"numero_bando": "367.601", "codice": "367.601 FA ISTC", "atto": "scorrimento", "protocollo": "488200",
                                        "data": "2026-11-20", "motivo": "cambio_data"}, "admin")
-    wb = openpyxl.load_workbook(io.BytesIO(excel_compilati.excel_scorrimenti(db, m, con_note=True)))
+    wb = openpyxl.load_workbook(io.BytesIO(excel_compilati.excel_scorrimenti(db, m)))
     ws = wb["FUNZ 5"]
     righe = [[c.value for c in r] for r in ws.iter_rows(min_row=3) if r[0].value and "TOTALE" not in str(r[0].value)]
-    assert [(r[4], r[6], r[7]) for r in righe] == [("Nome Inventato", "488100 del 12/11/2026", "Subentro"), (None, "488300 del 25/11/2026", "Scorrimento")]
+    # i nominativi vengono dal file della segreteria, anche quando su Selezioni Online non ci sono ancora (488300)
+    assert [(r[4], r[6], r[7]) for r in righe] == [("Nome Inventato", "488100 del 12/11/2026", "Subentro"), ("Nome Inventato", "488300 del 25/11/2026", "Scorrimento")]
     assert not any("488200" in str(r[6]) for r in righe)
+    assert all(r[2] is None and r[3] is None and r[5] is None for r in righe)  # struttura, richiesta e DG vuoti (decisione del 2026-12-14)
     assert ws["I2"].value == "DATA SCORRIMENTO" and [r[8].date().isoformat() for r in righe] == ["2026-11-12", "2026-11-25"]
     # il file generato si rilegge con la data, per la verifica
     from monitoraggio import scorrimenti_compilato
     voci = scorrimenti_compilato.leggi(excel_compilati.excel_scorrimenti(db, m))
     assert {v["data"] for v in voci} == {"2026-11-12", "2026-11-25"}
-    subentro, senza_nomi = (next(r for r in ws.iter_rows(min_row=3) if r[6].value and p in r[6].value) for p in ("488100", "488300"))
-    assert subentro[0].fill.fgColor.rgb != "00" + excel_compilati.ARANCIONE and subentro[0].comment is None  # nomi uguali: niente da segnalare
-    assert senza_nomi[0].fill.fgColor.rgb.endswith(excel_compilati.ARANCIONE) and "nominativi non disponibili" in senza_nomi[0].comment.text
+    _senza_evidenziazioni(wb)
+    # quello che non torna è nei controlli da guardare nel monitoraggio
+    controlli = {c["protocollo"]: c["problemi"] for c in excel_compilati.scorrimenti_del_mese(db, m)[1]}
+    assert "488100" not in controlli and any("dati SOL da aggiornare" in p for p in controlli["488300"])
     # dopo ogni blocco dello stesso bando il suo totale, niente totale complessivo
     totali = [(ws.cell(i, 1).value, ws.cell(i, 2).value) for i in range(3, ws.max_row + 1) if "TOTALE" in str(ws.cell(i, 1).value)]
     assert totali == [("TOTALE 367.601 FA ISTC", 2)]
     assert wb.sheetnames[0] == "Riepilogo"
     riep = {r[0]: r[1:] for r in wb["Riepilogo"].iter_rows(min_row=3, values_only=True) if r[0]}
     assert riep["FUNZ 5"] == (1, 1, 0, 2, 2) and riep["Totale"] == (1, 1, 0, 2, 2)
+    # un foglio per profilo e livello (richiesta del 2026-12-14); quelli senza scorrimenti hanno solo le intestazioni
+    assert wb.sheetnames[1:] == ["CTER 6", "COLL.AMM 7", "FUNZ 5", "OTP 8", "OP.AMM 8", "DT 1", "PT 2", "TEC 3", "DR 1", "PR 2", "RIC 3"]
+    assert wb["RIC 3"].max_row == 2 and not any("TOTALE" in str(c.value) for r in wb["RIC 3"].iter_rows() for c in r)
+
+
+def test_scorrimenti_persona_solo_su_sol_e_atto_annullato(db):
+    """Come a novembre 2026: su SOL una persona in più con il protocollo dello scorrimento (non va nel file) e un atto annullato su URP."""
+    m = _monitoraggio(db)
+    estrazione_sol.salva(db, m["mese"], "Punteggi.xlsx", estrazione_sol.leggi(_file([
+        _candidato("367.601 FA ISTC", PROFILO, "Nome", "80", "1", protocollo="0470001", data="05/11/2026", esito="V"),
+        _assunto("Nome", "0488100", "12/11/2026"), _assunto("Altro", "0488100", "12/11/2026")])), "admin")
+    salva(db, "urp", [scheda("urp", "u1", "367.601 FA ISTC", "367.601", data="2026-05-20", documenti=[
+        {**doc("a1", "scorrimento", "488300", "2026-11-25"), "titolo": "Scorrimento graduatoria [ANNULLATO]"}])])
+    per_foglio, controlli = excel_compilati.scorrimenti_del_mese(db, m)
+    nomi = [(v[4], v[6]) for v in per_foglio["FUNZ 5"]]
+    assert ("Altro Inventato", "488100 del 12/11/2026") not in nomi and not any("488300" in str(v[6]) for v in per_foglio["FUNZ 5"])
+    per_prot = {c["protocollo"]: c["problemi"] for c in controlli}
+    assert any("Altro Inventato" in p and "su Selezioni Online" in p for p in per_prot["488100"])
+    assert per_prot["488300"] == ["atto annullato su URP: non è nel file"]
+
+
+def test_foglio_del_profilo_creato_se_manca():
+    from monitoraggio import excel_mese
+    assert [excel_mese.foglio_scorrimenti(p) for p in ("Primo Ricercatore II livello", "Tecnologo III livello", "I Tecnologo II livello",
+                                                       "Collaboratore di Amministrazione VII livello", "Collaboratore tecnico enti di ricerca IV livello")] \
+        == ["PR 2", "TEC 3", "PT 2", "COLL.AMM 7", "CTER 4"]
+    assert excel_mese.foglio_scorrimenti(None, "367.464 TEC DSU") == "TEC 3" and excel_mese.foglio_scorrimenti(None, "367.585 PR STIIMA") == "PR 2"
+    wb = openpyxl.load_workbook(io.BytesIO(excel_mese.excel_scorrimenti()))
+    ws = excel_mese.nuovo_foglio_scorrimenti(wb, "CTER 4")  # nessun ripiego su CTER 6: un foglio nuovo, accanto
+    assert ws["A1"].value == "SCORRIMENTI – CTER 4" and wb.sheetnames[:2] == ["CTER 6", "CTER 4"] and ws["I2"].value == "DATA SCORRIMENTO"
 
 
 def test_graduatorie_compilato(db):
     m = _monitoraggio(db)
-    wb = openpyxl.load_workbook(io.BytesIO(excel_compilati.excel_graduatorie(db, m, set(), con_note=True)))
+    wb = openpyxl.load_workbook(io.BytesIO(excel_compilati.excel_graduatorie(db, m, set())))
     ws = wb["Graduatorie pubblicate"]
     intest = [c.value for c in ws[2]]
     righe = [r for r in ws.iter_rows(min_row=3) if r[0].value]
     cognomi = [r[intest.index("Cognome")].value for r in righe]
     assert cognomi == ["Nome", "Nome", "Verdi"]  # i candidati dell'estrazione SOL, in ordine di graduatoria (1°, 2°, 3°)
     assert [r[intest.index("Graduatoria")].value for r in righe] == ["1", "2", "3"]
-    # nel file della segreteria c'è solo il vincitore: la graduatoria è in arancione e il commento dice chi manca
-    assert righe[0][0].fill.fgColor.rgb.endswith(excel_compilati.ARANCIONE) and "Verdi Inventato" in righe[0][0].comment.text
+    # nel file della segreteria c'è solo il vincitore: il file resta pulito, chi manca è nei controlli
+    _senza_evidenziazioni(wb)
+    controlli = excel_compilati.graduatorie_del_mese(db, m, set())[2]
+    assert any("Verdi Inventato" in p for c in controlli for p in c["problemi"])
     assert [c.value for c in wb["Bandi pubblicati"][3]][:1] == [None]  # il bando è di maggio: non è un bando del mese
     assert wb.sheetnames[0] == "Riepilogo" and wb.active.title == "Riepilogo"
     riep = {r[0]: r[1:3] for r in wb["Riepilogo"].iter_rows(min_row=3, values_only=True) if r[0]}
@@ -99,7 +143,7 @@ def test_file_da_consegnare_senza_note(db):
     for contenuto in (excel_compilati.excel_scorrimenti(db, m), excel_compilati.excel_graduatorie(db, m, set())):
         wb = openpyxl.load_workbook(io.BytesIO(contenuto))
         assert not any(c.comment for ws in wb.worksheets for r in ws.iter_rows() for c in r)
-        assert any(c.fill.fgColor.rgb.endswith(excel_compilati.ARANCIONE) for ws in wb.worksheets for r in ws.iter_rows(min_row=3) for c in r[:1])
+        _senza_evidenziazioni(wb)
 
 
 def test_bando_pubblicato_con_protocollo_dal_monitoraggio(db):
@@ -115,14 +159,14 @@ def test_bando_pubblicato_con_protocollo_dal_monitoraggio(db):
 
 
 def test_blocchi_colorati():
-    """Righe dello stesso blocco con lo stesso colore, il blocco dopo con l'altro; arancione solo dove serve."""
+    """Righe dello stesso blocco con lo stesso colore, il blocco dopo con l'altro."""
     wb = openpyxl.Workbook()
     ws = wb.active
     for _ in range(7):
         ws.append(["x", 1])
-    excel_compilati._colora(ws, [0, 0, 1, None, 2], 2, {5: [1]})
+    excel_compilati._colora(ws, [0, 0, 1, None, 2], 2)
     colori = [ws.cell(r, 2).fill.fgColor.rgb[-6:] for r in range(3, 8)]
     a, b = excel_compilati.BLOCCHI
     assert colori[:3] == [a, a, b] and colori[4] == a
-    assert ws.cell(5, 1).fill.fgColor.rgb.endswith(excel_compilati.ARANCIONE) and ws.cell(5, 2).fill.fgColor.rgb[-6:] == b
+    assert ws.cell(5, 1).fill.fgColor.rgb[-6:] == ws.cell(5, 2).fill.fgColor.rgb[-6:] == b
     assert ws.cell(5, 1).border.top.style == "medium" and ws.cell(4, 1).border.top.style is None

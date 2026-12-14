@@ -2,6 +2,7 @@
 import copy
 import io
 import json
+import re
 from pathlib import Path
 
 import openpyxl
@@ -9,7 +10,7 @@ from openpyxl.comments import Comment
 from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from . import config, punteggi
+from . import config, profili, punteggi
 from .normalizza import data_iso
 
 MODELLI = Path(__file__).resolve().parent / "modelli"
@@ -30,12 +31,12 @@ def etichetta_file(mese: str) -> str:
     return f"{MESI[int(numero) - 1]}-{anno[2:]}"
 
 
-def nome_scorrimenti(mese: str, con_note: bool = False) -> str:
-    return f"MODELLO-scorrimenti-{etichetta_file(mese)}{'-con-note' if con_note else ''}.xlsx"
+def nome_scorrimenti(mese: str) -> str:
+    return f"MODELLO-scorrimenti-{etichetta_file(mese)}.xlsx"
 
 
-def nome_graduatorie(mese: str, con_note: bool = False) -> str:
-    return f"MODELLO-Graduatorie-e-bandi-pubblicati-{etichetta_file(mese)}{'-con-note' if con_note else ''}.xlsx"
+def nome_graduatorie(mese: str) -> str:
+    return f"MODELLO-Graduatorie-e-bandi-pubblicati-{etichetta_file(mese)}.xlsx"
 
 
 def _copia_stile(da, a) -> None:
@@ -54,9 +55,78 @@ NOTA_DATA_SCORRIMENTO = ("Data dello scorrimento: la data del provvedimento di r
 COLONNE_AGGIUNTE = (("TIPOLOGIA", NOTA_TIPOLOGIA, 28), ("DATA SCORRIMENTO", NOTA_DATA_SCORRIMENTO, 18))  # richiesta del 2026-12-11
 
 
+# Un foglio per profilo e livello, chiamati tutti «SIGLA livello» (richiesta dell'utente del 2026-12-14: niente CTER 7,
+# che non esiste; COLL.AMM, primi ricercatori, TEC 3 e RIC 3 come nel file dei colleghi). Un profilo che non ha il suo foglio
+# ne ha uno nuovo, mai quello di un altro livello.
+FOGLI_SCORRIMENTI = ("CTER 6", "COLL.AMM 7", "FUNZ 5", "OTP 8", "OP.AMM 8", "DT 1", "PT 2", "TEC 3", "DR 1", "PR 2", "RIC 3")
+_SIGLE = {"Collaboratore tecnico enti di ricerca": "CTER", "Collaboratore di amministrazione": "COLL.AMM",
+          "Funzionario di amministrazione": "FUNZ", "Operatore tecnico": "OTP", "Operatore di amministrazione": "OP.AMM"}
+_RICERCA = {"Ricercatore": ("DR", "PR", "RIC"), "Tecnologo": ("DT", "PT", "TEC")}  # livelli I, II, III
+_ROMANI = {"I": 1, "II": 2, "III": 3, "IV": 4, "V": 5, "VI": 6, "VII": 7, "VIII": 8, "IX": 9}
+_LIVELLO = re.compile(r"\b(IX|VIII|VII|VI|IV|V|III|II|I|\d)\s*(?:°\s*)?livello|livello\s+(IX|VIII|VII|VI|IV|V|III|II|I|\d)\b", re.I)
+# dal codice del bando, quando Selezioni Online non dà il profilo: «367.464 TEC DSU», «367.585 PR STIIMA», «367.434 CA»
+_DAL_CODICE = (("DR", "DR 1"), ("PR", "PR 2"), ("RIC", "RIC 3"), ("DT", "DT 1"), ("PT", "PT 2"), ("TEC", "TEC 3"), ("CTER", "CTER"),
+               ("CA", "COLL.AMM"), ("FA", "FUNZ"), ("OTP", "OTP"), ("OA", "OP.AMM"))
+
+
+def livello(profilo: str | None) -> int | None:
+    m = _LIVELLO.search(profilo or "")
+    if not m:
+        return None
+    v = (m.group(1) or m.group(2)).upper()
+    return int(v) if v.isdigit() else _ROMANI[v]
+
+
+def foglio_scorrimenti(profilo: str | None, codice: str | None = None) -> str | None:
+    """Il foglio di un profilo di Selezioni Online («Primo Ricercatore II livello» -> «PR 2»); senza profilo dal codice del bando."""
+    famiglia = profili.famiglia(profilo)
+    if famiglia:
+        liv = livello(profilo)
+        if famiglia in _RICERCA:
+            t = (profilo or "").lower()
+            if liv is None:
+                liv = 1 if "dirigente" in t else 2 if re.search(r"\bprimo\b|^\s*i\s+(?:tecnologo|ricercatore)", t) else 3
+            sigla = _RICERCA[famiglia][liv - 1] if 1 <= liv <= 3 else _RICERCA[famiglia][2]
+            return f"{sigla} {liv}"
+        sigla = _SIGLE.get(famiglia) or re.sub(r"[\[\]:*?/\\]", " ", famiglia).upper()[:26].strip()
+        return f"{sigla} {liv}" if liv else sigla
+    parole = re.findall(r"[A-Z]+", re.sub(r"^\s*\d+[.,]\d+", "", (codice or "").upper()))
+    return next((nome for sigla, nome in _DAL_CODICE if sigla in parole[:2]), None)
+
+
+def ordine_foglio(nome: str) -> tuple:
+    """L'ordine dei fogli: quelli del modello come sono, gli altri dopo il foglio della stessa sigla."""
+    sigla = nome.split(" ")[0]
+    base = [f.split(" ")[0] for f in FOGLI_SCORRIMENTI]
+    return (base.index(sigla) if sigla in base else len(base), nome not in FOGLI_SCORRIMENTI, nome)
+
+
+def nuovo_foglio_scorrimenti(wb, nome: str):
+    """Un foglio vuoto come gli altri, al suo posto nell'ordine."""
+    ws = wb.copy_worksheet(wb.worksheets[0])
+    ws.title = nome[:31]
+    ws.cell(1, 1, f"SCORRIMENTI – {nome}")
+    for riga in range(3, ws.max_row + 1):
+        for cella in ws[riga]:
+            if not str(cella.value or "").upper().startswith("TOTALE"):
+                cella.value = None
+    ws.freeze_panes, ws.auto_filter.ref = wb.worksheets[0].freeze_panes, wb.worksheets[0].auto_filter.ref
+    wb._sheets.sort(key=lambda x: ordine_foglio(x.title))
+    return ws
+
+
 def excel_scorrimenti() -> bytes:
     """Il modello con le colonne TIPOLOGIA (testo libero con una nota, senza menu a tendina: Principio I) e DATA SCORRIMENTO."""
     wb = openpyxl.load_workbook(MODELLI / MODELLO_SCORRIMENTI)
+    base = wb.worksheets[0]
+    for nome in FOGLI_SCORRIMENTI:
+        ws = wb.copy_worksheet(base)
+        ws.title, ws.freeze_panes, ws.auto_filter.ref = f"_{nome}", base.freeze_panes, base.auto_filter.ref
+        ws.cell(1, 1, f"SCORRIMENTI – {nome}")
+    for vecchio in [ws for ws in wb.worksheets if not ws.title.startswith("_")]:
+        wb.remove(vecchio)
+    for ws in wb.worksheets:
+        ws.title = ws.title[1:]
     for ws in wb.worksheets:
         ultima = ws.max_column
         ws.unmerge_cells(f"A1:{get_column_letter(ultima)}1")

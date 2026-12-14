@@ -739,6 +739,41 @@ def crea_blueprint(protezione=lambda f: f, utente_corrente=lambda: None,
         finally:
             conn.close()
 
+    # --- spec 011 per la segreteria: il riepilogo del mese, in sola lettura (decisione dell'utente del 2026-12-14)
+    @bp.get("/api/segreteria/riepilogo")
+    @protezione
+    def api_segreteria_riepilogo_mesi():
+        if not _puo_decidere():
+            return jsonify({"error": "Riservato agli amministratori e alla segreteria"}), 403
+        from . import mensile
+        conn = _conn()
+        try:
+            return jsonify({"monitoraggi": [{"mese": m["mese"], "titolo": comunicazioni.titolo_mese(m["mese_dati"]), "stato": m["stato"]}
+                                            for m in mensile.elenco(conn)]})
+        finally:
+            conn.close()
+
+    @bp.get("/api/segreteria/riepilogo/<mese>")
+    @protezione
+    def api_segreteria_riepilogo(mese: str):
+        """Lo stesso riepilogo dell'amministratore (scorrimenti e graduatorie che mancano o non tornano nei file), senza il testo della revisione."""
+        if not _puo_decidere():
+            return jsonify({"error": "Riservato agli amministratori e alla segreteria"}), 403
+        from . import mensile, revisione
+        conn = _conn()
+        try:
+            m = mensile.leggi(conn, mese) if mensile.mese_valido(mese) else None
+            if not m:
+                return jsonify({"error": "Monitoraggio non trovato"}), 404
+            r = revisione.riepilogo(conn, m)
+            for chiave in ("testo", "testo_personalizzato"):
+                r.pop(chiave, None)
+            risposta = jsonify(r)
+            risposta.headers["Cache-Control"] = "no-store"  # contiene nominativi
+            return risposta
+        finally:
+            conn.close()
+
     @bp.get("/monitoraggio/segreteria/file")
     @protezione
     def pagina_file_segreteria():

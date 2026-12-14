@@ -1,31 +1,25 @@
-"""File Excel del monitoraggio compilati dal software, pronti da inviare (richiesta dell'utente del 2026-12-11).
+"""File Excel del monitoraggio compilati dal software, pronti da inviare (richieste dell'utente del 2026-12-11 e del 2026-12-14).
 
 Partono da ciò che risulta nel monitoraggio del mese, dopo le scelte fatte a mano: gli atti esclusi non ci sono, e nemmeno
-quelli che nel file della segreteria (la fonte di riferimento) hanno la data di un altro mese. I nominativi sono quelli di
-Selezioni Online (estrazione «Punteggi», altrimenti l'ultima verifica dei punteggi): il file della segreteria serve solo a
-confrontarli. Una riga a cui manca qualcosa resta con i dati che ci sono, in arancione, con un commento che dice cosa manca.
-I nominativi stanno solo nel file: mai nei log.
-"""
+quelli che nel file della segreteria (la fonte di riferimento) hanno la data di un altro mese o che su URP sono annullati.
+Negli scorrimenti i nominativi vengono dal file della segreteria; nelle graduatorie dall'estrazione di Selezioni Online.
+Il file non ha evidenziazioni né note: quello che non torna è nei controlli, che si guardano nel monitoraggio prima di
+scaricare. I nominativi stanno solo nel file: mai nei log."""
 import copy
 import io
 import itertools
 import json
-import re
 from datetime import date
 
 import openpyxl
-from openpyxl.comments import Comment
 from openpyxl.styles import Border, Font, PatternFill, Side
 
 from . import (atti, comunicazioni, estrazione_sol, excel_mese, mensile, punteggi, revisione, scorrimenti_compilato,
                verifica_file)
 from .normalizza import protocollo as norm_protocollo
 
-ARANCIONE = "FFD59E"
 BLOCCHI = ("DDEBF7", "E2EFDA")  # azzurro e verde chiari, a blocchi alterni per bando (richiesta del 2026-12-11)
 TIPOLOGIE_EXCEL = {"subentro": "Subentro", "scorrimento": "Scorrimento", "cessazione": "Scorrimento per cessazione del vincitore dopo i 6 mesi"}
-_ROMANI = {"I": 1, "II": 2, "III": 3, "IV": 4, "V": 5, "VI": 6, "VII": 7, "VIII": 8}
-_LIVELLO = re.compile(r"\b(VIII|VII|VI|IV|V|III|II|I)\s*(?:°\s*)?livello|livello\s+(VIII|VII|VI|IV|V|III|II|I)\b", re.I)
 
 
 def _data_it(iso: str | None) -> str:
@@ -35,12 +29,6 @@ def _data_it(iso: str | None) -> str:
 def _data(iso: str | None):
     """La data come data di Excel (si ordina e si filtra), non come testo."""
     return date.fromisoformat(iso[:10]) if iso else None
-
-
-def _commento(testi: list[str]) -> Comment:
-    c = Comment("\n".join(f"• {t}" for t in dict.fromkeys(testi)), "Monitoraggio")
-    c.width, c.height = 420, min(60 + 18 * len(testi), 320)
-    return c
 
 
 def _ordine_graduatoria(v: dict) -> tuple:
@@ -55,10 +43,10 @@ def _per_bando(candidati: list[dict]) -> list[dict]:
     return [v for c in codici for v in sorted((x for x in candidati if x["codice_bando"] == c), key=_ordine_graduatoria)]
 
 
-def _colora(ws, blocchi: list, colonne: int, segnala: dict, gialle: dict | None = None, prima: int = 3, separa: bool = True) -> None:
+def _colora(ws, blocchi: list, colonne: int, prima: int = 3, separa: bool = True) -> None:
     """`blocchi[i]`: il blocco della riga `prima + i` (None: riga da non colorare, es. un totale). Blocchi alterni azzurro/verde,
     così le graduatorie o gli scorrimenti si contano a colpo d'occhio; con `separa` una linea sopra ogni blocco nuovo.
-    `segnala[riga]`: le colonne da mettere in arancione (dati mancanti); `gialle[riga]`: quelle in giallo."""
+    Nessun'altra evidenziazione: cosa non torna si vede nel monitoraggio, non nel file (richiesta dell'utente del 2026-12-14)."""
     bordo = Side(style="medium", color="7F7F7F")
     for i, b in enumerate(blocchi):
         r = prima + i
@@ -71,10 +59,6 @@ def _colora(ws, blocchi: list, colonne: int, segnala: dict, gialle: dict | None 
                 if nuovo:
                     x = cella.border
                     cella.border = Border(left=x.left, right=x.right, bottom=x.bottom, top=bordo)
-    for colori, colore in ((gialle or {}, punteggi.GIALLO_EXCEL), (segnala, ARANCIONE)):
-        for r, cols in colori.items():
-            for c in cols:
-                ws.cell(r, c).fill = PatternFill("solid", fgColor=colore)
 
 
 def _stile(cella) -> tuple:
@@ -109,14 +93,13 @@ def _riepilogo(wb, titolo: str, tabelle: list[tuple[list[str], list[list]]]) -> 
         ws.column_dimensions[lettera].width = 18
 
 
-def _salva(wb, con_note: bool) -> bytes:
-    """Il file da consegnare ad altri uffici non ha note (richiesta dell'utente del 2026-12-11): restano solo nella versione con le note."""
-    if not con_note:
-        for ws in wb.worksheets:
-            for riga in ws.iter_rows():
-                for cella in riga:
-                    if cella.comment is not None:
-                        cella.comment = None
+def _salva(wb) -> bytes:
+    """Il file da inviare non ha note, nemmeno le istruzioni del modello sulle intestazioni (richieste del 2026-12-11 e 14)."""
+    for ws in wb.worksheets:
+        for riga in ws.iter_rows():
+            for cella in riga:
+                if cella.comment is not None:
+                    cella.comment = None
     return excel_mese._salva(wb)
 
 
@@ -152,35 +135,15 @@ def _mancanze_fonti(r: dict) -> list[str]:
 
 # ------------------------------------------------------------------ scorrimenti
 
-def _foglio(wb, gruppo: str, profilo: str | None):
-    """Il foglio del gruppo di concorsi; tra più fogli dello stesso gruppo quello del livello (CTER 6/7) o del primo tecnologo (PT)."""
-    fogli = [ws for ws in wb.worksheets if verifica_file.gruppo_di_foglio(ws.title) == gruppo and gruppo != verifica_file.ALTRO]
-    testo = (profilo or "").lower()
-    if gruppo in ("DT", "RIC") and fogli:
-        primo = "primo" in testo or re.search(r"\bII\s*livello", profilo or "", re.I)
-        scelti = [ws for ws in fogli if ws.title.upper().startswith(("PT", "PR"))] if primo else [ws for ws in fogli if not ws.title.upper().startswith(("PT", "PR"))]
-        fogli = scelti or fogli
-    m = _LIVELLO.search(profilo or "")
-    livello = _ROMANI.get((m.group(1) or m.group(2)).upper()) if m else None
-    if livello:
-        fogli = [ws for ws in fogli if re.search(rf"\b{livello}\b", ws.title)] or fogli
-    if fogli:
-        return fogli[0]
-    nome = gruppo if gruppo != verifica_file.ALTRO else "ALTRI PROFILI"
-    if nome in wb.sheetnames:
-        return wb[nome]
-    nuovo = wb.copy_worksheet(wb.worksheets[0])
-    nuovo.title = nome
-    nuovo.cell(1, 1, f"SCORRIMENTI – {nome}")
-    return nuovo
+def _foglio(wb, nome: str):
+    """Il foglio del profilo e del livello (CTER 6, PR 2, TEC 3, ...): se il modello non lo ha se ne crea uno, mai quello di un
+    altro livello (richiesta dell'utente del 2026-12-14)."""
+    return wb[nome] if nome in wb.sheetnames else excel_mese.nuovo_foglio_scorrimenti(wb, nome)
 
 
-COLONNE_NECESSARIE = (5, 7, 8, 9)  # nominativo, provvedimento di reclutamento, tipologia, data: in arancione se vuote
-
-
-def _scrivi_foglio(ws, righe: list[tuple[list, list[str] | None, list[str] | None]]) -> None:
+def _scrivi_foglio(ws, righe: list[list]) -> None:
     """Le righe del foglio a blocchi per bando, ognuno seguito dal suo totale (richiesta dell'utente del 2026-12-11: il totale
-    per bando, non quello complessivo). Nelle righe con un problema la prima cella e le celle vuote necessarie sono in arancione."""
+    per bando, non quello complessivo). Niente evidenziazioni né note: il file è pronto da inviare (richiesta del 2026-12-14)."""
     colonne = ws.max_column
     riga_totale = next((r for r in range(3, ws.max_row + 1) if "TOTALE" in str(ws.cell(r, 1).value or "").upper()), None)
     stile_dato = [_stile(ws.cell(3, c)) for c in range(1, colonne + 1)]
@@ -189,56 +152,41 @@ def _scrivi_foglio(ws, righe: list[tuple[list, list[str] | None, list[str] | Non
         ws.unmerge_cells(str(intervallo))
     if ws.max_row >= 3:
         ws.delete_rows(3, ws.max_row - 2)
-    righe = sorted(righe, key=lambda x: str(x[0][0] or ""))  # stabile: lo stesso bando tutto insieme
-    r, blocchi, segnala = 3, [], {}
-    for indice, (bando, gruppo) in enumerate(itertools.groupby(righe, key=lambda x: x[0][0])):
+    righe = sorted(righe, key=lambda v: str(v[0] or ""))  # stabile: lo stesso bando tutto insieme
+    r, blocchi = 3, []
+    for indice, (bando, gruppo) in enumerate(itertools.groupby(righe, key=lambda v: v[0])):
         gruppo = list(gruppo)
-        for valori, nota, commento in gruppo:
+        for valori in gruppo:
             for c in range(1, colonne + 1):
                 cella = ws.cell(r, c, valori[c - 1] if c <= len(valori) else None)
                 _applica(stile_dato[c - 1], cella)
                 if isinstance(cella.value, date):
                     cella.number_format = "DD/MM/YYYY"
-            if nota:
-                segnala[r] = [1, *(c for c in COLONNE_NECESSARIE if c <= len(valori) and valori[c - 1] in (None, ""))]
-            if nota or commento:  # il commento senza arancione: differenze che non mancano di niente (vale il nome di SOL)
-                ws.cell(r, 1).comment = _commento([*(nota or []), *(commento or [])])
             blocchi.append(indice)
             r += 1
         for c in range(1, colonne + 1):
             _applica(stile_totale[c - 1], ws.cell(r, c))
             ws.cell(r, c).font = Font(bold=True)
         ws.cell(r, 1, f"TOTALE {bando}")
-        ws.cell(r, 2, sum(v[1] or 0 for v, _, _ in gruppo))
+        ws.cell(r, 2, sum(v[1] or 0 for v in gruppo))
         blocchi.append(None)
         r += 1
     ws.auto_filter.ref = f"A2:{openpyxl.utils.get_column_letter(colonne)}{max(r - 1, 2)}"
-    _colora(ws, blocchi, colonne, segnala, separa=False)
+    _colora(ws, blocchi, colonne, separa=False)
 
 
 def _riepilogo_scorrimenti(wb, per_foglio: dict, titolo: str) -> None:
-    """Per foglio (gruppo di profili) e per tipologia: quanti scorrimenti (atti) e quante persone."""
+    """Per foglio (profilo e livello) e per tipologia: quanti scorrimenti (atti) e quante persone."""
     righe, tot = [], [0, 0, 0, 0, 0]
     for ws in wb.worksheets:
         lista = per_foglio.get(ws.title, [])
-        atti = {(v[0], v[6]): v[7] for v, _, _ in lista}
+        atti = {(v[0], v[6]): v[7] for v in lista}
         conta = [sum(1 for t in atti.values() if t == "Scorrimento"), sum(1 for t in atti.values() if t == "Subentro"),
                  sum(1 for t in atti.values() if t not in ("Scorrimento", "Subentro")), len(atti), len(lista)]
         righe.append([ws.title, *conta])
         tot = [a + b for a, b in zip(tot, conta)]
     righe.append(["Totale", *tot])
     _riepilogo(wb, titolo, [(["Foglio", "Scorrimenti", "Subentri", "Altra tipologia", "Totale atti", "Persone"], righe)])
-
-
-def _file_colleghi(conn, mese: str) -> list[dict] | None:
-    """Le righe del file scorrimenti compilato dai colleghi, se caricato: danno struttura richiedente, protocollo della richiesta e DG."""
-    trovato = scorrimenti_compilato.contenuto_file(conn, mese)
-    if not trovato:
-        return None
-    try:
-        return scorrimenti_compilato.leggi_file(trovato[1])["voci"]
-    except scorrimenti_compilato.FileNonValido:
-        return None
 
 
 def _nomi_sol_punteggi(s, prot: str) -> list[dict]:
@@ -248,81 +196,109 @@ def _nomi_sol_punteggi(s, prot: str) -> list[dict]:
             for c in (dati or {}).get("candidati", []) if norm_protocollo(c.get("numero_protocollo_assunzione_idoneo") or "") == prot]
 
 
-def excel_scorrimenti(conn, m: dict, con_note: bool = False) -> bytes:
+def annullati_urp(conn) -> set[str]:
+    """I protocolli degli atti che su URP sono segnati «annullato» nel titolo: non vanno nei file."""
+    return {norm_protocollo(str(d["protocollo"])) for d in conn.execute(
+        "SELECT d.protocollo FROM documento d JOIN scheda s ON s.id = d.scheda_id "
+        "WHERE s.fonte = 'urp' AND d.presente = 1 AND lower(d.titolo) LIKE '%annullat%'") if d["protocollo"]}
+
+
+def _controllo(r: dict, problemi: list[str]) -> dict:
+    return {"codice": r.get("codice") or r.get("numero_bando"), "protocollo": str(r.get("protocollo") or ""), "data": r.get("data"),
+            "problemi": list(dict.fromkeys(problemi))}
+
+
+def scorrimenti_del_mese(conn, m: dict) -> tuple[dict[str, list[list]], list[dict]]:
+    """Le righe del file scorrimenti per foglio e i controlli da guardare nel monitoraggio prima di scaricarlo.
+
+    Il file della segreteria fa fede anche per i nominativi (decisione dell'utente del 2026-12-14: a novembre 2026 era giusto in
+    tutti i casi in cui Selezioni Online aveva persone in più o in meno): Selezioni Online serve solo per il confronto e per
+    scrivere il nome come su SOL quando è la stessa persona. Struttura richiedente, protocollo della richiesta e provvedimento DG
+    restano vuoti (decisione del 2026-12-14). Gli atti annullati su URP non ci sono."""
     righe, fuori = _righe_del_mese(conn, m)
     dal, al = mensile.periodo_dati(m)
-    wb = openpyxl.load_workbook(io.BytesIO(excel_mese.excel_scorrimenti()))
-    pb = verifica_file.profili_per_bando(conn)
     estratte = estrazione_sol.tutte(conn, m["mese"])
     sol = estrazione_sol.scorrimenti_sol(estratte) if estratte else {}
     seg_persone = verifica_file.persone_segreteria(conn, "scorrimento") or {}
-    colleghi = _file_colleghi(conn, m["mese"])
-    per_foglio: dict = {}
+    annullati = annullati_urp(conn)
+    per_foglio: dict[str, list[list]] = {}
+    controlli: list[dict] = []
     usati_sol: set[str] = set()
 
     for r in sorted((r for r in righe if r["atto"] == "scorrimento"), key=lambda r: (r.get("codice") or "", r.get("data") or "", r.get("protocollo") or "")):
-        s = _scheda(conn, r)
-        profilo = _extra(s).get("profilo")
-        ws = _foglio(wb, verifica_file.gruppo_della_riga(r, pb), profilo)
         prot = str(r.get("protocollo") or "")
         prot_tutti = scorrimenti_compilato._protocolli_riga(r)
-        seg = [p for pr in prot_tutti for p in seg_persone.get((r.get("numero_bando"), pr), [])]
-        nomi = [p for pr in prot_tutti for p in sol.get(pr, []) if not p.get("numero_bando") or p["numero_bando"] == r.get("numero_bando")]
         usati_sol |= prot_tutti
-        origine_nomi = "estrazione"
-        if not nomi:
-            nomi = [p for pr in prot_tutti for p in _nomi_sol_punteggi(s, pr)]
-            origine_nomi = "verifica dei punteggi" if nomi else None
-        tipo = scorrimenti_compilato._tipologia_attesa(r, seg or None)
-        comuni, minori = _mancanze_fonti(r), []
-        if "tipologia da completare nel file" in (r.get("note") or []):
-            comuni.append("tipologia da completare nel file della segreteria: indicata quella ricavata dal titolo del documento")
-        if not prot:
-            comuni.append("manca il protocollo del provvedimento di reclutamento")
-        if not r.get("data"):
-            comuni.append("manca la data dello scorrimento")
-        if not nomi:
-            comuni.append("nominativi non disponibili da Selezioni Online (nessun candidato con esito S e questo protocollo: "
-                          "caricare l'estrazione «Punteggi» o aggiornare SOL)"
-                          + (f"; nel file della segreteria risultano {len(seg)} persone" if seg else ""))
-        elif seg:
-            esito = verifica_file.confronta_persone(nomi, seg, "su Selezioni Online", "nel file della segreteria")
-            comuni += esito["gravi"]
-            minori = esito["minori"]  # nomi scritti diversi: vale quello di SOL, basta un commento
+        if {norm_protocollo(p) for p in prot_tutti} & annullati:
+            controlli.append(_controllo(r, ["atto annullato su URP: non è nel file"]))
+            continue
+        s = _scheda(conn, r)
+        problemi = _mancanze_fonti(r)
+        seg, doppi = [], []
+        for p in (p for pr in prot_tutti for p in seg_persone.get((r.get("numero_bando"), pr), [])):
+            (doppi if p["chiave"] in {x["chiave"] for x in seg} else seg).append(p)
+        if doppi:
+            problemi.append("nel file della segreteria compare più volte: " + ", ".join(p["nominativo"] for p in doppi))
+        nomi_sol = [p for pr in prot_tutti for p in sol.get(pr, []) if not p.get("numero_bando") or p["numero_bando"] == r.get("numero_bando")]
+        if not nomi_sol:
+            nomi_sol = [p for pr in prot_tutti for p in _nomi_sol_punteggi(s, pr)]
+        if seg:
+            come_su_sol = {verifica_file.nome_chiave(x["nominativo"]): x["nominativo"] for x in nomi_sol}
+            persone = [come_su_sol.get(p["chiave"], p["nominativo"]) for p in seg]  # stesse parole: scritto come su SOL (COGNOME NOME)
+            if nomi_sol:
+                esito = verifica_file.confronta_persone(seg, nomi_sol, "nel file della segreteria", "su Selezioni Online")
+                problemi += esito["gravi"] + esito["minori"]
+            else:
+                problemi.append("su Selezioni Online nessun assunto con questo protocollo (dati SOL da aggiornare)")
+        elif nomi_sol:
+            persone = [p["nominativo"] for p in nomi_sol]
+            problemi.append("nominativi da Selezioni Online: nel file della segreteria non ci sono")
         else:
-            comuni.append("nel file della segreteria non ci sono i nominativi di questo scorrimento")
-        if origine_nomi == "verifica dei punteggi":
-            minori.append("nominativi dall'ultima verifica dei punteggi su Selezioni Online (estrazione «Punteggi» non caricata o senza questo protocollo)")
-        blocco = [v for v in colleghi or [] if v.get("numero_bando") == r.get("numero_bando") and prot_tutti & set(v.get("protocolli") or [])]
+            persone = [None]
+            problemi.append("nominativi non disponibili: né nel file della segreteria né su Selezioni Online")
+        tipo = scorrimenti_compilato._tipologia_attesa(r, seg or None)
+        if "tipologia da completare nel file" in (r.get("note") or []):
+            problemi.append("tipologia da completare nel file della segreteria: indicata quella ricavata dal titolo del documento")
+        if not prot:
+            problemi.append("manca il protocollo del provvedimento di reclutamento")
+        if not r.get("data"):
+            problemi.append("manca la data dello scorrimento")
+        nome = excel_mese.foglio_scorrimenti(_extra(s).get("profilo"), r.get("codice") or r.get("numero_bando"))
+        if not nome:
+            nome = "ALTRI PROFILI"
+            problemi.append("profilo non riconosciuto: nel foglio «ALTRI PROFILI»")
         rec = f"{prot} del {_data_it(r.get('data'))}" if prot else None
-        persone = nomi or [{"nominativo": None}] * max(len(seg), 1)
-        for n, p in enumerate(persone):
-            chiave = verifica_file.nome_chiave(p["nominativo"]) if p["nominativo"] else None
-            dal_file = next((v for v in blocco if chiave and chiave in {verifica_file.nome_chiave(x) for x in v.get("nominativi") or []}), blocco[0] if blocco else {})
-            struttura, richiesta, dg = (dal_file.get(k) or None for k in ("struttura", "prot_richiesta", "dg"))
-            nota = list(comuni)  # struttura, richiesta e DG non si compilano (scelta dell'utente): vuote non sono un problema
-            valori = [r.get("codice") or r.get("numero_bando"), 1, struttura, richiesta, p["nominativo"], dg, rec, TIPOLOGIE_EXCEL.get(tipo, tipo), _data(r.get("data"))]
-            per_foglio.setdefault(ws.title, []).append((valori, nota or None, minori if n == 0 else None))
+        for p in persone:
+            per_foglio.setdefault(nome, []).append([r.get("codice") or r.get("numero_bando"), 1, None, None, p, None, rec,
+                                                    TIPOLOGIE_EXCEL.get(tipo, tipo), _data(r.get("data"))])
+        if problemi:
+            controlli.append(_controllo(r, problemi))
 
-    # assunti da scorrimento su SOL nel periodo che nel monitoraggio non ci sono (e non sono stati esclusi)
+    # assunti da scorrimento su SOL nel periodo che nel monitoraggio non ci sono: solo un controllo, non vanno nel file
     for prot, lista in sorted(sol.items()):
-        if prot in usati_sol or prot in fuori:
-            continue
         lista = [p for p in lista if dal <= (p.get("data") or "") <= al]
-        if not lista:
+        if prot in usati_sol or prot in fuori or not lista:
             continue
-        numero = lista[0].get("numero_bando")
-        ws = _foglio(wb, verifica_file.gruppo_della_riga({"numero_bando": numero}, pb), None)
-        for p in lista:
-            per_foglio.setdefault(ws.title, []).append((
-                [p.get("codice_bando") or numero, 1, None, None, p["nominativo"], None, f"{prot} del {_data_it(p.get('data'))}", None, _data(p.get("data"))],
-                ["su Selezioni Online risulta assunto da scorrimento con questo protocollo, ma l'atto non è nel monitoraggio del mese: verificare",
-                 "tipologia da indicare"], None))
+        controlli.append({"codice": lista[0].get("codice_bando") or lista[0].get("numero_bando"), "protocollo": prot, "data": lista[0].get("data"),
+                          "problemi": [f"su Selezioni Online {len(lista)} assunti da scorrimento con questo protocollo, ma l'atto non è nel "
+                                       "monitoraggio del mese: non è nel file"]})
+    return per_foglio, controlli
 
-    for titolo, lista in per_foglio.items():
-        _scrivi_foglio(wb[titolo], lista)
+
+def excel_scorrimenti(conn, m: dict) -> bytes:
+    per_foglio, _ = scorrimenti_del_mese(conn, m)
+    wb = openpyxl.load_workbook(io.BytesIO(excel_mese.excel_scorrimenti()))
+    for nome in per_foglio:
+        _foglio(wb, nome)
+    for ws in wb.worksheets:
+        if per_foglio.get(ws.title):
+            _scrivi_foglio(ws, per_foglio[ws.title])
+        else:  # foglio senza scorrimenti: solo le intestazioni, senza la riga «TOTALE UNITÀ» del modello
+            for intervallo in [x for x in ws.merged_cells.ranges if x.min_row >= 3]:
+                ws.unmerge_cells(str(intervallo))
+            ws.delete_rows(3, max(ws.max_row - 2, 1))
     _riepilogo_scorrimenti(wb, per_foglio, f"RIEPILOGO SCORRIMENTI – {excel_mese.MESI[int(m['mese_dati'][5:7]) - 1]} {m['mese_dati'][:4]}")
-    return _salva(wb, con_note)
+    return _salva(wb)
 
 
 # ------------------------------------------------------------------ graduatorie e bandi
@@ -338,8 +314,11 @@ def _riga_vuota_graduatoria(r: dict, s) -> list:
     return v
 
 
-def excel_graduatorie(conn, m: dict, mobilita_numeri: set[str], con_note: bool = False) -> bytes:
+def graduatorie_del_mese(conn, m: dict, mobilita_numeri: set[str]) -> tuple[dict, dict, list[dict]]:
+    """Le righe del file graduatorie e bandi per foglio, il gruppo di profili di ogni graduatoria e i controlli da guardare nel
+    monitoraggio prima di scaricarlo (il file non ha evidenziazioni né note: richiesta dell'utente del 2026-12-14)."""
     righe, fuori = _righe_del_mese(conn, m)
+    controlli: list[dict] = []
     dal, al = mensile.periodo_dati(m)
     estratte = estrazione_sol.tutte(conn, m["mese"])
     gruppi = estrazione_sol.graduatorie(estratte)
@@ -363,7 +342,9 @@ def excel_graduatorie(conn, m: dict, mobilita_numeri: set[str], con_note: bool =
         vuote = [h for h, v in zip(excel_mese.INTESTAZIONI_BANDI, valori) if v in (None, "")]
         if vuote:
             nota.append(f"dati mancanti: {', '.join(vuote)}")
-        fogli["Mobilità pubblicate" if mobilita(r) else "Bandi pubblicati"].append((valori, False, nota or None, None))
+        if nota:
+            controlli.append(_controllo(r, nota))
+        fogli["Mobilità pubblicate" if mobilita(r) else "Bandi pubblicati"].append((valori, None))
 
     # graduatorie del mese, con i candidati di Selezioni Online
     usati: set[tuple] = set()
@@ -395,54 +376,49 @@ def excel_graduatorie(conn, m: dict, mobilita_numeri: set[str], con_note: bool =
                 nota += esito["gravi"]
                 if not seg:
                     nota.append("nel file della segreteria non ci sono i nominativi di questa graduatoria")
-            for n, v in enumerate(ordinati):
-                fogli[foglio].append(([v["colonne"].get(h) for h in punteggi.INTESTAZIONI_EXCEL], False, (nota or None) if n == 0 else None, b))
+            if nota:
+                controlli.append(_controllo(r, nota))
+            for v in ordinati:
+                fogli[foglio].append(([v["colonne"].get(h) for h in punteggi.INTESTAZIONI_EXCEL], b))
             continue
         da_verifica = punteggi.righe_excel_scheda(s) if s is not None else []
         if da_verifica:
             nota.append("candidati dall'ultima verifica dei punteggi su Selezioni Online (estrazione «Punteggi» non caricata o senza questa graduatoria)")
-            for n, (valori, giallo) in enumerate(da_verifica):
-                fogli[foglio].append((valori, giallo, nota if n == 0 else None, b))
+            if any(giallo for _, giallo in da_verifica):
+                nota.append("candidati con esito ma senza protocollo della graduatoria su Selezioni Online")
+            controlli.append(_controllo(r, nota))
+            for valori, _ in da_verifica:
+                fogli[foglio].append((valori, b))
             continue
         nota.append("candidati non disponibili da Selezioni Online: caricare l'estrazione «Punteggi» o eseguire la verifica dei punteggi")
-        fogli[foglio].append((_riga_vuota_graduatoria(r, s), False, nota, b))
+        controlli.append(_controllo(r, nota))
+        fogli[foglio].append((_riga_vuota_graduatoria(r, s), b))
 
-    # graduatorie dell'estrazione nel periodo che nel monitoraggio non ci sono (e non sono state escluse)
+    # graduatorie dell'estrazione nel periodo che nel monitoraggio non ci sono: solo un controllo, non vanno nel file
     for k, g in gruppi.items():
         if k in usati or g["protocollo"] in fuori or (g["data"] and not dal <= g["data"] <= al):
             continue
-        foglio = "Graduatorie mobilità" if g["numero_bando"] in mobilita_numeri else "Graduatorie pubblicate"
-        b = next(blocco)
-        gruppo_di[b] = verifica_file.gruppo_di_profilo(g.get("profilo"))
-        for n, v in enumerate(_per_bando(g["candidati"])):
-            fogli[foglio].append(([v["colonne"].get(h) for h in punteggi.INTESTAZIONI_EXCEL], False,
-                                  ["graduatoria dell'estrazione di Selezioni Online che non è nel monitoraggio del mese: verificare"] if n == 0 else None, b))
+        controlli.append({"codice": g["candidati"][0]["codice_bando"] if g["candidati"] else g["numero_bando"], "protocollo": g["protocollo"],
+                          "data": g["data"], "problemi": ["graduatoria dell'estrazione di Selezioni Online che non è nel monitoraggio del mese: non è nel file"]})
+    return fogli, gruppo_di, controlli
 
+
+def excel_graduatorie(conn, m: dict, mobilita_numeri: set[str]) -> bytes:
+    fogli, gruppo_di, _ = graduatorie_del_mese(conn, m, mobilita_numeri)
     wb = openpyxl.load_workbook(excel_mese.MODELLI / excel_mese.MODELLO_GRADUATORIE)
     i_cognome = punteggi.INTESTAZIONI_EXCEL.index("Cognome") + 1
-    i_prot = punteggi.INTESTAZIONI_EXCEL.index("Numero Protocollo Graduatoria") + 1
     for nome, lista in fogli.items():
         bandi = nome in ("Bandi pubblicati", "Mobilità pubblicate")
         intestazioni = excel_mese.INTESTAZIONI_BANDI if bandi else punteggi.INTESTAZIONI_EXCEL
-        excel_mese._compila(wb[nome], intestazioni, [(v, False) for v, _, _, _ in lista])
-        ws = wb[nome]
-        segnala, gialle, blocchi = {}, {}, []
-        for i, (valori, giallo, nota, b) in enumerate(lista, 3):
-            blocchi.append(b)
-            if giallo:  # candidato con esito ma senza protocollo della graduatoria
-                gialle[i] = [i_prot]
-            if nota:
-                vuote = [c for c, v in enumerate(valori, 1) if v in (None, "")] if bandi else ([i_cognome] if valori[i_cognome - 1] in (None, "") else [])
-                segnala[i] = [1, *vuote]
-                ws.cell(i, 1).comment = _commento(nota)
-        _colora(ws, blocchi, len(intestazioni), segnala, gialle)
+        excel_mese._compila(wb[nome], intestazioni, [(v, False) for v, _ in lista])
+        _colora(wb[nome], [b for _, b in lista], len(intestazioni))
 
     # riepilogo in testa al file
     def graduatorie_di(foglio):
-        return {b for _, _, _, b in fogli[foglio] if b is not None}
+        return {b for _, b in fogli[foglio] if b is not None}
 
     def candidati_di(foglio):
-        return sum(1 for v, _, _, _ in fogli[foglio] if v[i_cognome - 1] not in (None, ""))
+        return sum(1 for v, _ in fogli[foglio] if v[i_cognome - 1] not in (None, ""))
     voci = [["Bandi pubblicati", len(fogli["Bandi pubblicati"]), ""], ["Mobilità pubblicate", len(fogli["Mobilità pubblicate"]), ""],
             ["Graduatorie pubblicate", len(graduatorie_di("Graduatorie pubblicate")), candidati_di("Graduatorie pubblicate")],
             ["Graduatorie mobilità", len(graduatorie_di("Graduatorie mobilità")), candidati_di("Graduatorie mobilità")]]
@@ -455,4 +431,4 @@ def excel_graduatorie(conn, m: dict, mobilita_numeri: set[str], con_note: bool =
     per_gruppo.append(["Totale", sum(x[1] for x in per_gruppo), sum(x[2] for x in per_gruppo)])
     _riepilogo(wb, f"RIEPILOGO GRADUATORIE E BANDI – {excel_mese.MESI[int(m['mese_dati'][5:7]) - 1]} {m['mese_dati'][:4]}",
                [(["Voce", "Numero", "Candidati"], voci), (["Graduatorie per profilo", "Concorsi", "Mobilità"], per_gruppo)])
-    return _salva(wb, con_note)
+    return _salva(wb)

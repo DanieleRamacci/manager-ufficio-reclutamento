@@ -92,6 +92,29 @@ def test_solo_amministratori(ambiente, db):  # noqa: F811
         assert altro.get(url).status_code in (302, 401, 403)
 
 
+def test_segreteria_vede_il_riepilogo_in_sola_lettura(ambiente, db):  # noqa: F811
+    """Decisione dell'utente del 2026-12-14: la segreteria vede nella sua pagina cosa manca o non torna nei file del mese."""
+    admin, mese, _ = _mese_con_rdp(ambiente, db)
+    _carica_estrazione(admin, mese, [_candidato("367.999 RIC", "Ricercatore III livello", "Neri", "70", "1", protocollo="0500001", data="10/04/2026")])
+    admin.post("/api/utenti", json={"username": "sara.segreteria", "ruolo": "segreteria"})
+    seg = ambiente("sara.segreteria")
+    assert [m["mese"] for m in seg.get("/api/segreteria/riepilogo").get_json()["monitoraggi"]] == [mese]
+    r = seg.get(f"/api/segreteria/riepilogo/{mese}")
+    assert r.status_code == 200 and r.headers["Cache-Control"] == "no-store"
+    d = r.get_json()
+    assert {v["codice"] for v in d["graduatorie"]} >= {"367.479 CTER", "367.999 RIC"} and "testo" not in d
+    assert next(v for v in d["graduatorie"] if v["codice"] == "367.479 CTER")["stato"] == "manca"
+    assert seg.get("/api/segreteria/riepilogo/2099-13").status_code == 404
+    # le azioni restano dell'amministratore
+    assert seg.get(f"/api/monitoraggi/{mese}/riepilogo").status_code == 403
+    assert seg.post(f"/api/monitoraggi/{mese}/revisione", json={"modo": "prova"}).status_code == 403
+    assert seg.post(f"/api/monitoraggi/{mese}/verifica-file/graduatorie/richiesta", json={"chiave": "x"}).status_code == 403
+    # dirigente e lettura non lo vedono
+    admin.post("/api/utenti", json={"username": "dino.dirigente", "ruolo": "dirigente"})
+    assert ambiente("dino.dirigente").get(f"/api/segreteria/riepilogo/{mese}").status_code == 403
+    assert admin.get(f"/api/segreteria/riepilogo/{mese}").status_code == 200
+
+
 def test_estrazione_mobilita_a_parte_e_nel_foglio_mobilita(ambiente, db):  # noqa: F811
     import openpyxl
     admin, mese, _ = _mese_con_rdp(ambiente, db)

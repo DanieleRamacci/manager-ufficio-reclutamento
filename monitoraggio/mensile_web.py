@@ -1048,6 +1048,24 @@ def crea_blueprint_mensile(protezione=lambda f: f, solo_admin=lambda f: f, utent
         finally:
             conn.close()
 
+    @bp.get("/api/monitoraggi/<mese>/controlli-file")
+    @protezione
+    @solo_admin
+    def api_controlli_file(mese: str):
+        """Cosa non torna nei file compilati dal software: si guarda e si sistema nel monitoraggio prima di scaricarli,
+        perché il file non ha evidenziazioni né note (richiesta dell'utente del 2026-12-14)."""
+        conn = _conn()
+        try:
+            m = _trova(conn, mese)
+            if not m:
+                return jsonify({"error": "Monitoraggio non trovato"}), 404
+            risposta = jsonify({"scorrimenti": excel_compilati.scorrimenti_del_mese(conn, m)[1],
+                                "graduatorie": excel_compilati.graduatorie_del_mese(conn, m, _numeri_mobilita(conn, m))[2]})
+            risposta.headers["Cache-Control"] = "no-store"  # può contenere nominativi
+            return risposta
+        finally:
+            conn.close()
+
     @bp.get("/api/monitoraggi/<mese>/excel/<tipo>")
     @protezione
     @solo_admin
@@ -1057,12 +1075,10 @@ def crea_blueprint_mensile(protezione=lambda f: f, solo_admin=lambda f: f, utent
             m = _trova(conn, mese)
             if not m or tipo not in ("scorrimenti", "graduatorie", "graduatorie-con-dati", "scorrimenti-compilato", "graduatorie-compilato"):
                 return jsonify({"error": "File non trovato"}), 404
-            if tipo == "scorrimenti-compilato":  # compilati dal software, pronti da inviare (richiesta del 2026-12-11)
-                note = request.args.get("note") == "1"  # la versione con le note è solo per chi controlla
-                contenuto, nome = excel_compilati.excel_scorrimenti(conn, m, note), excel_mese.nome_scorrimenti(m["mese_dati"], note)
+            if tipo == "scorrimenti-compilato":  # compilati dal software, pronti da inviare, senza note (richieste del 2026-12-11 e 14)
+                contenuto, nome = excel_compilati.excel_scorrimenti(conn, m), excel_mese.nome_scorrimenti(m["mese_dati"])
             elif tipo == "graduatorie-compilato":
-                note = request.args.get("note") == "1"
-                contenuto, nome = excel_compilati.excel_graduatorie(conn, m, _numeri_mobilita(conn, m), note), excel_mese.nome_graduatorie(m["mese_dati"], note)
+                contenuto, nome = excel_compilati.excel_graduatorie(conn, m, _numeri_mobilita(conn, m)), excel_mese.nome_graduatorie(m["mese_dati"])
             elif tipo == "scorrimenti":
                 contenuto, nome = excel_mese.excel_scorrimenti(), excel_mese.nome_scorrimenti(m["mese_dati"])
             elif tipo == "graduatorie":

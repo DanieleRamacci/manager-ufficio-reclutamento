@@ -33,6 +33,7 @@
   <nav class="schede" role="tablist" aria-label="Sezioni" style="margin:6px 0 10px">
     <button type="button" role="tab" id="tab-file" aria-selected="true">File Excel della segreteria</button>
     <button type="button" role="tab" id="tab-protocollo" aria-selected="false">Documenti in uscita protocollo <span id="conteggio-protocollo"></span></button>
+    <button type="button" role="tab" id="tab-riepilogo" aria-selected="false">Riepilogo del mese</button>
   </nav>
   <div id="pannello-file">
   <section>
@@ -54,6 +55,15 @@
     </div>
     <div class="scroll"><table id="atti" style="min-width:900px"></table></div>
   </section>
+  </div>
+
+  <div id="pannello-riepilogo" hidden>
+    <section>
+      <h2 style="margin-bottom:4px">Riepilogo del mese</h2>
+      <p class="muted small" style="margin-top:0">Lo stesso controllo che fa l'ufficio: parte da ciò che risulta nel monitoraggio (file della segreteria, URP, Selezioni Online) e lo confronta con il file scorrimenti compilato e con l'estrazione delle graduatorie da Selezioni Online. In rosso ciò che risulta a noi e manca nel file; in arancione ciò che c'è solo nel file o ha dati da verificare. Sola lettura: i file del mese li carica l'ufficio.</p>
+      <div class="riga" style="align-items:center"><label>Monitoraggio <select id="r-mese"></select></label> <span class="small" id="r-stato"></span></div>
+    </section>
+    <div id="r-corpo"></div>
   </div>
 
   <div id="pannello-protocollo" hidden>
@@ -86,13 +96,42 @@ let versioneVista = null, atti = [];
 
 // --- schede
 function apriScheda(quale) {
-  $("pannello-file").hidden = quale !== "file"; $("pannello-protocollo").hidden = quale !== "protocollo";
-  $("tab-file").setAttribute("aria-selected", String(quale === "file")); $("tab-protocollo").setAttribute("aria-selected", String(quale === "protocollo"));
-  history.replaceState(null, "", quale === "protocollo" ? "#protocollo" : location.pathname);
+  for (const k of ["file", "protocollo", "riepilogo"]) { $(`pannello-${k}`).hidden = quale !== k; $(`tab-${k}`).setAttribute("aria-selected", String(quale === k)); }
+  history.replaceState(null, "", quale === "file" ? location.pathname : `#${quale}`);
   if (quale === "protocollo") caricaProtocolli();
+  if (quale === "riepilogo") caricaMesiRiepilogo();
 }
 $("tab-file").onclick = () => apriScheda("file");
 $("tab-protocollo").onclick = () => apriScheda("protocollo");
+$("tab-riepilogo").onclick = () => apriScheda("riepilogo");
+
+// --- riepilogo del mese (spec 011, in sola lettura): cosa manca o non torna nei file scorrimenti e graduatorie
+async function caricaMesiRiepilogo() {
+  if ($("r-mese").options.length) return caricaRiepilogo();
+  let d;
+  try { d = await chiama("/api/segreteria/riepilogo"); } catch (err) { $("r-corpo").innerHTML = `<section><div class="errore">${esc(err.message)}</div></section>`; return; }
+  if (!d.monitoraggi.length) { $("r-corpo").innerHTML = `<section><p class="muted">Nessun monitoraggio.</p></section>`; return; }
+  d.monitoraggi.forEach(m => $("r-mese").add(new Option(`${m.titolo}${m.stato === "chiuso" ? " (chiuso)" : ""}`, m.mese)));
+  $("r-mese").onchange = caricaRiepilogo;
+  caricaRiepilogo();
+}
+async function caricaRiepilogo() {
+  const mese = $("r-mese").value;
+  $("r-corpo").innerHTML = `<section><p class="muted">Caricamento…</p></section>`;
+  let r;
+  try { r = await chiama(`/api/segreteria/riepilogo/${encodeURIComponent(mese)}`); } catch (err) { $("r-corpo").innerHTML = `<section><div class="errore">${esc(err.message)}</div></section>`; return; }
+  if ($("r-mese").value !== mese) return;  // nel frattempo è stato scelto un altro mese
+  const esito = (f) => !f.caricato ? `<span class="pillola p-na">non caricato</span>` : f.allineato ? `<span class="pillola p-ok">allineato</span>` : `<span class="pillola p-ko">${f.da_verificare} da verificare</span>`;
+  const info = (c) => c ? `<span class="muted small">«${esc(c.nome_file)}» del ${ora(c.caricato_il)}</span>` : "";
+  const mancanti = (f) => (f.mancanti || []).map(g => `<div class="etichetta" style="margin-top:4px">manca del tutto il gruppo ${esc(g.gruppo)} (${esc(g.nome)}): ${g.scorrimenti ?? g.graduatorie} atti</div>`).join("");
+  $("r-stato").innerHTML = `File scorrimenti ${esito(r.file.scorrimenti)} ${info(r.file.scorrimenti.caricato)} · Graduatorie da Selezioni Online ${esito(r.file.graduatorie)}`
+    + (r.revisione.il ? ` · <span class="pillola p-blu">in revisione dal ${ora(r.revisione.il)}</span>` : "");
+  const v = App.sezioniVerifica(r);
+  $("r-corpo").innerHTML = `
+    <section><h2>Totali del monitoraggio</h2><p class="muted small">Per ogni voce: quanti atti risultano nel monitoraggio e quanti ce ne sono nei file caricati; tra parentesi le persone.</p>${App.tabellaTotali(r.totali)}</section>
+    <section><h2>Scorrimenti</h2>${mancanti(r.file.scorrimenti)}${r.file.scorrimenti.caricato ? v.sezioneScorrimenti || `<p class="muted small">Nessuno scorrimento.</p>` : `<p class="muted small">Il file scorrimenti compilato di questo mese non è ancora stato caricato.</p>`}</section>
+    <section><h2>Graduatorie</h2>${mancanti(r.file.graduatorie)}${r.file.graduatorie.caricato ? v.sezioneGraduatorie : `<p class="muted small">L'estrazione delle graduatorie da Selezioni Online non è ancora stata caricata.</p>`}${v.minori}</section>`;
+}
 
 // --- documenti in uscita protocollo (spec 010)
 let P = null;
@@ -179,7 +218,7 @@ $("nuova-chiave").onclick = async () => {
   } catch (err) { toast(err.message); }
 };
 ["p-stato", "p-tipo", "p-attenzione", "p-q"].forEach(id => $(id).addEventListener("input", () => P && disegnaProtocolli()));
-if (location.hash === "#protocollo") setTimeout(() => apriScheda("protocollo"), 0);
+if (location.hash === "#protocollo" || location.hash === "#riepilogo") setTimeout(() => apriScheda(location.hash.slice(1)), 0);
 
 
 async function disegnaRapporto(v) {
