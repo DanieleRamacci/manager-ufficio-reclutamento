@@ -406,34 +406,43 @@ window.App = (() => {
     let scelto = fogli.find(f => f.nome === mem.foglioScelto) ? mem.foglioScelto : fogli.find(f => f.nome === radice.dataset.foglio) ? radice.dataset.foglio : fogli[0].nome;
     const filtri = mem._filtri || (mem._filtri = { daConfermare: false, miei: !!opzioni.referente, rdp: "" });
     const cella = (v) => v === null || v === undefined ? "" : esc(v);
+    // graduatorie e bandi: niente conferma, lo stato del confronto delle fonti (richiesta del 2026-12-14)
+    const cellaStato = (x) => {
+      if (!x) return "<td></td>";
+      if (!x.prima) return `<td class="muted small" title="Stessa graduatoria">↑</td>`;
+      if (!x.n_anomalie) return `<td><span class="pillola p-ok">✓ allineato</span></td>`;
+      return `<td style="min-width:220px"><details><summary><span class="pillola p-warn">${x.n_anomalie} ${x.n_anomalie === 1 ? "anomalia" : "anomalie"}</span></summary>${x.anomalie.length ? `<ul class="rilievi small">${x.anomalie.map(t => `<li>${esc(t)}</li>`).join("")}</ul>` : `<div class="small muted">Dettagli visibili all'ufficio e agli RdP del bando.</div>`}</details></td>`;
+    };
     const cellaConferma = (x) => {
       if (!x) return "<td></td>";
+      if (x.n_anomalie !== undefined) return cellaStato(x);
       if (!x.prima) return `<td class="muted small" title="Stessa graduatoria: vale la conferma della prima riga">↑</td>`;
       const c = x.conferma;
       if (c) return `<td style="white-space:nowrap"><span class="pillola p-ok" title="Confermata il ${esc(ora(c.quando))}">✓ ${esc(c.nome)}</span>${c.sede_origine === "lista" || c.sede_origine === "mano" ? `<div class="small muted">sede ${c.sede_origine === "mano" ? "scritta a mano" : "cambiata"}</div>` : ""}${c.mia && opzioni.puoConfermare ? ` <button type="button" class="piccolo" data-annulla="${esc(x.chiave)}">Annulla</button>` : ""}</td>`;
-      if (opzioni.puoConfermare && x.mia) return `<td><button type="button" class="piccolo primario" data-conferma="${esc(x.chiave)}">Confermo</button></td>`;
-      return `<td class="muted small" title="${esc((x.rdp || []).join(", "))}">da confermare</td>`;
+      if (opzioni.puoConfermare && x.puo) return `<td><button type="button" class="piccolo primario" data-conferma="${esc(x.chiave)}">Confermo</button></td>`;
+      return `<td class="muted small" title="${esc((x.rdp || []).join(", "))}">${opzioni.chiConferma ? esc(opzioni.chiConferma(x)) : "da confermare"}</td>`;
     };
     const disegna = () => {
       radice.dataset.foglio = scelto; mem.foglioScelto = scelto;
       const f = fogli.find(x => x.nome === scelto), meta = f.meta || [];
       const conConferme = opzioni.conferme && meta.some(Boolean);
+      const soloStato = meta.some(x => x && x.n_anomalie !== undefined);
       const iSede = f.intestazioni.indexOf("STRUTTURA RICHIEDENTE");
       const rdpTutti = [...new Set(meta.filter(Boolean).flatMap(x => x.rdp || []))].sort();
       let righe = f.righe.map((r, i) => [r, meta[i]]);
       if (conConferme) {
         // una graduatoria resta intera: si filtra sulla prima riga del blocco
-        const passa = (x) => x && (!filtri.daConfermare || !x.conferma) && (!filtri.miei || x.mia) && (!filtri.rdp || (x.rdp || []).includes(filtri.rdp));
+        const passa = (x) => x && (!filtri.daConfermare || (x.n_anomalie !== undefined ? x.n_anomalie > 0 : !x.conferma)) && (!filtri.miei || x.mia) && (!filtri.rdp || (x.rdp || []).includes(filtri.rdp));
         const chiaviOk = new Set(meta.filter(x => x && x.prima && passa(x)).map(x => x.chiave));
         if (filtri.daConfermare || filtri.miei || filtri.rdp) righe = righe.filter(([, x]) => x && chiaviOk.has(x.chiave));
       }
       radice.innerHTML = `<div class="schede" role="tablist" style="margin-bottom:8px">${fogli.map(x => `<button type="button" role="tab" data-foglio-${chiave}="${esc(x.nome)}" aria-selected="${x.nome === scelto}">${esc(x.nome)}${x.nome === "Riepilogo" ? "" : ` (${x.persone ?? x.righe.length})`}</button>`).join("")}</div>
-        ${conConferme ? `<div class="riga" style="margin-bottom:8px;align-items:center"><label class="spunta"><input type="checkbox" data-filtro="daConfermare"${filtri.daConfermare ? " checked" : ""}> solo da confermare</label>
+        ${conConferme ? `<div class="riga" style="margin-bottom:8px;align-items:center"><label class="spunta"><input type="checkbox" data-filtro="daConfermare"${filtri.daConfermare ? " checked" : ""}> ${soloStato ? "solo con anomalie" : "solo da confermare"}</label>
           ${opzioni.referente ? `<label class="spunta"><input type="checkbox" data-filtro="miei"${filtri.miei ? " checked" : ""}> solo i miei bandi</label>` : `<select data-filtro-rdp aria-label="RdP"><option value="">Tutti gli RdP</option>${rdpTutti.map(n => `<option${n === filtri.rdp ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>`}</div>` : ""}
-        ${righe.length ? `<div class="scroll" style="max-height:620px"><table class="vista-excel"><thead><tr>${conConferme ? "<th>Conferma</th>" : ""}${f.intestazioni.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${righe.map(([r, x]) => {
+        ${righe.length ? `<div class="scroll" style="max-height:620px"><table class="vista-excel"><thead><tr>${conConferme ? `<th>${soloStato ? "Stato" : "Conferma"}</th>` : ""}${f.intestazioni.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${righe.map(([r, x]) => {
           const totale = /^TOTALE/i.test(String(r[0] ?? "")) || /^Totale$/i.test(String(r[0] ?? ""));
           const stile = totale ? ' style="font-weight:600;background:#f3f4f6"' : x && x.mia && opzioni.referente ? ' style="background:#eef6ff"' : "";
-          return `<tr${stile}>${conConferme ? cellaConferma(x) : ""}${r.map((v, j) => j === iSede && x && x.mia && opzioni.puoConfermare
+          return `<tr${stile}>${conConferme ? cellaConferma(x) : ""}${r.map((v, j) => j === iSede && x && x.puo && opzioni.puoConfermare
             ? `<td>${cella(v) || `<span class="muted small">sede non trovata nel provvedimento</span>`} <button type="button" class="piccolo" data-sede="${esc(x.chiave)}">Cambia</button></td>`
             : `<td>${cella(v)}</td>`).join("")}</tr>`;
         }).join("")}</tbody></table></div>` : `<p class="muted small">${f.righe.length ? "Nessuna riga con questi filtri." : "Foglio vuoto: nel mese non ci sono righe per questo foglio."}</p>`}`;

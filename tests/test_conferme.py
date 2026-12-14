@@ -95,3 +95,19 @@ def test_istituti_dal_sito_cnr(db):
     voci = strutture.leggi_istituti(lambda url: elenco if url.endswith("/it/istituti") else pagina)
     assert [(v["sigla"], v["citta"], v["tipo"]) for v in voci] == [("IMEM", "Parma", "istituto"), ("IMEM", "Genova", "sede secondaria"),
                                                                      ("IMEM", "Torino", "sede secondaria")]
+
+
+def test_graduatorie_e_bandi_non_si_confermano_hanno_lo_stato(db, mese):
+    """Decisione dell'utente del 2026-12-14: per graduatorie e bandi basta sapere se sono allineati o ci sono anomalie."""
+    v = conferme.vista(db, mese, {"anna.rossi@cnr.it"})
+    f = next(x for x in v["file"]["graduatorie"]["fogli"] if x["nome"] == "Graduatorie pubblicate")
+    x = next(x for x in f["meta"] if x and x["prima"])
+    assert not x["puo"] and x["n_anomalie"] >= 1  # nel file della segreteria c'è solo il vincitore
+    assert any("Verdi Inventato" in t for t in x["anomalie"])  # il suo bando: vede il dettaglio
+    assert v["conteggi_conferme"]["graduatorie"] >= 1 and v["conteggi_conferme"]["graduatorie_allineate"] == 0
+    with pytest.raises(PermissionError):
+        conferme.conferma(db, mese, {"anna.rossi@cnr.it"}, {"file": "graduatorie", "chiave": x["chiave"]})
+    # chi non è RdP del bando vede quante anomalie ci sono, non il dettaglio (può avere nominativi)
+    altro = conferme.vista(db, mese, {"altro@cnr.it"})
+    y = next(y for f in altro["file"]["graduatorie"]["fogli"] if f["nome"] == "Graduatorie pubblicate" for y in f["meta"] if y and y["prima"])
+    assert y["n_anomalie"] == x["n_anomalie"] and y["anomalie"] == []

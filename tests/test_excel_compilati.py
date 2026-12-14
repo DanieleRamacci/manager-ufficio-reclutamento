@@ -82,7 +82,7 @@ def test_scorrimenti_compilato(db):
     _senza_evidenziazioni(wb)
     # quello che non torna è nei controlli da guardare nel monitoraggio
     controlli = {c["protocollo"]: c["problemi"] for c in excel_compilati.scorrimenti_del_mese(db, m)[1]}
-    assert "488100" not in controlli and any("dati SOL da aggiornare" in p for p in controlli["488300"])
+    assert "488100" not in controlli and any("ha il protocollo di assunzione 488100: anomalia da verificare" in p for p in controlli["488300"])
     assert any("ancora da leggere" in p for p in controlli["488300"])
     # dopo ogni blocco dello stesso bando il suo totale, niente totale complessivo
     totali = [(ws.cell(i, 1).value, ws.cell(i, 2).value) for i in range(3, ws.max_row + 1) if "TOTALE" in str(ws.cell(i, 1).value)]
@@ -199,3 +199,94 @@ def test_file_del_mese_come_tabelle(db):
     assert any(str(r[0]).startswith("TOTALE") for r in funz["righe"])
     assert all("/" in r[8] for r in funz["righe"] if not str(r[0]).startswith("TOTALE"))  # date come 12/11/2026
     assert "Graduatorie pubblicate" in {f["nome"] for f in v["file"]["graduatorie"]["fogli"]}
+
+
+def test_scorrimenti_protocollo_dell_ultimo_scorrimento_su_chi_era_gia_assunto(db):
+    """Come il 367.461 a novembre 2026: su SOL l'RdP ha messo il protocollo dell'ultimo scorrimento anche su chi era stato assunto
+    con uno precedente; il controllo lo dice, invece di «su Selezioni Online ma non nel file della segreteria»."""
+    s = scheda("sol", "s1", "367.601 FA ISTC", "367.601", data="2026-05-20", documenti=[
+        doc("g", "graduatoria", "470001", "2026-11-05"), doc("x1", "scorrimento", "488100", "2026-11-12"), doc("x2", "scorrimento", "488200", "2026-11-20")])
+    s["dati_extra"] = json.dumps({"profilo": PROFILO, "sede": "Roma", "struttura_destinataria": "ISTC", "numero_posti": 1})
+    salva(db, "sol", [s])
+    collegamento.collega(db)
+    prima = _riga_scorr("367.601 FA ISTC", 488100, datetime(2026, 11, 12), "Scorrimento")
+    prima[4] = "Primo Inventato"
+    _carica_segreteria(db, [_riga_bando("367.601", "0201000", "20/05/2026")], [_riga_grad("367.601 FA ISTC", "0470001", datetime(2026, 11, 5))],
+                       [prima, _riga_scorr("367.601 FA ISTC", 488200, datetime(2026, 11, 20), "Scorrimento")])
+    # il provvedimento su URP del 488200, già letto: c'è solo Nome Inventato
+    salva(db, "urp", [scheda("urp", "u1", "367.601 FA ISTC", "367.601", documenti=[dict(doc("p2", "scorrimento", "488200", "2026-11-20"), url="http://urp/p2.pdf")])])
+    db.execute("INSERT INTO struttura_provvedimento (url, letto_il, esito, assegnazioni) VALUES (?, '2026-12-14', 'letto', ?)",
+               ("http://urp/p2.pdf", json.dumps([{"parole": ["inventato", "nome", "sig"], "struttura": "ISTC"}])))
+    m = mensile.crea(db, "2026-12", None, "capo.ufficio")
+    estrazione_sol.salva(db, m["mese"], "Punteggi.xlsx", estrazione_sol.leggi(_file([
+        _assunto("Primo", "0488200", "20/11/2026"), _assunto("Nome", "0488200", "20/11/2026")])), "admin")
+    _, controlli = excel_compilati.scorrimenti_del_mese(db, mensile.leggi(db, m["mese"]))
+    problemi = {c["protocollo"]: c["problemi"] for c in controlli}.get("488200", [])
+    assert any("Primo Inventato" in p and "altro scorrimento" in p and "488100" in p and "nel provvedimento su URP non c'è" in p
+               and "anomalia da verificare" in p for p in problemi), problemi
+    assert not any("ma non nel file della segreteria" in p for p in problemi), problemi
+
+
+def test_scorrimenti_assunto_ancora_idoneo_su_sol(db):
+    """Come il 367.562 a novembre 2026: assunto con lo scorrimento nel file della segreteria, su SOL ancora «I Idoneo» senza
+    protocollo di assunzione: il controllo dice cosa va segnato su SOL."""
+    m = _monitoraggio(db)
+    estrazione_sol.salva(db, m["mese"], "Punteggi.xlsx", estrazione_sol.leggi(_file([
+        _candidato("367.601 FA ISTC", PROFILO, "Nome", "80", "1", protocollo="0470001", data="05/11/2026", esito="I"),
+        _candidato("367.601 FA ISTC", PROFILO, "Verdi", "75", "3", protocollo="0470001", data="05/11/2026")])), "admin")
+    _, controlli = excel_compilati.scorrimenti_del_mese(db, m)
+    problemi = {c["protocollo"]: c["problemi"] for c in controlli}["488200"]
+    assert any("Nome Inventato" in p and "ancora «I Idoneo»" in p and "prot. 488200 del 20/11/2026" in p and "anomalia da verificare" in p
+               for p in problemi), problemi
+    assert not any("ma non su Selezioni Online" in p for p in problemi), problemi
+
+
+def test_scorrimenti_difformita_per_persona_senza_nomi(db):
+    """I problemi per persona degli scorrimenti entrano nelle difformità del bando, che il referente vede subito e che vanno
+    nelle email: senza nominativi (Principio II). Corretto su SOL, il rilievo si chiude."""
+    from monitoraggio import difformita
+    m = _monitoraggio(db)
+    estrazione_sol.salva(db, m["mese"], "Punteggi.xlsx", estrazione_sol.leggi(_file([
+        _candidato("367.601 FA ISTC", PROFILO, "Nome", "80", "1", protocollo="0470001", data="05/11/2026", esito="I")])), "admin")
+    difformita.sincronizza(db, m["mese"])
+    voci = {r["protocollo"]: json.loads(r["rilievi_attuali"]) for r in db.execute("SELECT * FROM difformita WHERE atto = 'scorrimento'")}
+    testi = voci.get("488200", [])
+    assert any(t.startswith("punteggi su Selezioni Online: 1 persona assunta") and "senza esito S" in t and "anomalia da verificare" in t
+               for t in testi), voci
+    assert not any("Inventato" in t for v in voci.values() for t in v)
+    # l'RdP corregge su SOL: esito S con il protocollo di ciascuno scorrimento
+    estrazione_sol.salva(db, m["mese"], "Punteggi.xlsx", estrazione_sol.leggi(_file([
+        _assunto("Nome", "0488200", "20/11/2026")])), "admin")
+    difformita.sincronizza(db, m["mese"])
+    r = db.execute("SELECT * FROM difformita WHERE protocollo = '488200' AND atto = 'scorrimento'").fetchone()
+    assert not any(t.startswith("punteggi su Selezioni Online") and "senza esito S" in t for t in json.loads(r["rilievi_attuali"]))
+
+
+def test_graduatoria_fuori_estrazione_dice_perche(db):
+    """Una graduatoria del monitoraggio che non è nell'estrazione «Punteggi»: il controllo dice se l'estrazione è vecchia
+    (non ha il bando) o se su SOL il protocollo della graduatoria è diverso (anomalia da verificare)."""
+    m = _monitoraggio(db)
+    estrazione_sol.salva(db, m["mese"], "Punteggi.xlsx", estrazione_sol.leggi(_file([
+        _candidato("367.999 FA ALTRO", PROFILO, "Altro", "80", "1", protocollo="0470555", data="05/11/2026", esito="V")])), "admin")
+    problemi = {c["protocollo"]: c["problemi"] for c in excel_compilati.graduatorie_del_mese(db, m, set())[2]}["470001"]
+    assert any("non ha questo bando" in p and "va ricaricata aggiornata" in p for p in problemi), problemi
+    estrazione_sol.salva(db, m["mese"], "Punteggi.xlsx", estrazione_sol.leggi(_file([
+        _candidato("367.601 FA ISTC", PROFILO, "Nome", "80", "1", protocollo="0470999", data="05/11/2026", esito="V")])), "admin")
+    problemi = {c["protocollo"]: c["problemi"] for c in excel_compilati.graduatorie_del_mese(db, m, set())[2]}["470001"]
+    assert any("protocollo di graduatoria 470999" in p and "anomalia da verificare" in p for p in problemi), problemi
+
+
+def test_segreteria_vede_le_anomalie_e_l_ufficio_lo_stato(ambiente, db):  # noqa: F811
+    """La segreteria vede le anomalie del confronto delle fonti; nel riepilogo graduatorie e bandi hanno lo stato, senza conferma."""
+    from monitoraggio import conferme
+    conferme.svuota_cache()
+    m = _monitoraggio(db)
+    admin = ambiente()
+    v = admin.get(f"/api/monitoraggi/{m['mese']}/file-compilati").get_json()
+    g = [x for f in v["file"]["graduatorie"]["fogli"] for x in (f.get("meta") or []) if x and x["prima"]]
+    assert g and all(not x["puo"] and "n_anomalie" in x for x in g)
+    assert admin.post(f"/api/monitoraggi/{m['mese']}/file-compilati/conferma", json={"file": "graduatorie", "chiave": g[0]["chiave"]}).status_code in (404, 405)
+    r = admin.get(f"/api/segreteria/controlli/{m['mese']}")
+    assert r.status_code == 200 and "no-store" in r.headers["Cache-Control"]
+    c = r.get_json()["controlli"]
+    assert set(c) == {"scorrimenti", "graduatorie"} and any("Verdi Inventato" in p for x in c["graduatorie"] for p in x["problemi"])

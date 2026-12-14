@@ -176,6 +176,11 @@ def sincronizza(conn, mese: str, origine: str = "aggiornamento", utente: str | N
         return {}
     dal, al = mensile.periodo_dati(m)
     correnti = righe_correnti(conn, dal, al)
+    try:  # scorrimenti: chi risulta assunto nel file della segreteria e non è segnato così su SOL (richiesta del 2026-12-14)
+        from . import excel_compilati  # qui: excel_compilati importa moduli che importano questo
+        excel_compilati.rilievi_persone_scorrimenti(conn, mese, correnti)
+    except Exception:  # noqa: BLE001 - un controllo in più non deve fermare il registro
+        log.exception("Rilievi per persona degli scorrimenti non calcolati")
     esclusioni.segna(correnti, esclusioni.del_mese(conn, mese))  # tolti a mano da questo monitoraggio: non sono più difformità
     affidabili = _fonti_affidabili(conn)
     ora = _adesso()
@@ -292,6 +297,8 @@ def _correzione_accertata(testo: str, riga: dict) -> bool:
         return len({c.get("protocollo") for c in (riga.get("fonti") or {}).values() if c.get("stato") == atti.PRESENTE and c.get("protocollo")}) == 1
     if testo.startswith(("tipologia da completare", "nota per il monitoraggio")):
         return _presente(riga, "segreteria")
+    if testo.startswith("punteggi su Selezioni Online: "):  # per persona degli scorrimenti: corretto se i dati SOL del bando ci sono
+        return bool(riga.get("persone_sol_verificate"))
     if re.search(r"punteggi|candidati|esito \(|domand|assunzione idoneo", testo, re.I):
         return (riga.get("punteggi") or {}).get("esito") not in (None, "errore")
     return False

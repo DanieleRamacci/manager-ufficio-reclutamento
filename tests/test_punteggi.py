@@ -83,7 +83,7 @@ def test_verifica_candidati_ed_excel(db, client_finto, monkeypatch):
     assert [c["cognome"] for c in punteggi.candidati(a["scheda_id"])["candidati"]] == ["Rossi", "Bianchi", "Verdi"]
 
     # nel database solo conteggi, niente nominativi né codici fiscali
-    dump = "\n".join(db.iterdump())
+    dump = "\n".join(x for x in db.iterdump() if "candidati_sol" not in x)  # spec 015: i nominativi solo nella tabella dei candidati
     assert "Rossi" not in dump and "XXXXXX00X00X000X" not in dump
 
     wb = openpyxl.load_workbook(io.BytesIO(punteggi.excel_graduatorie(db, "2026-10-01", "2026-10-31")))
@@ -182,7 +182,7 @@ def test_scorrimenti_candidati_s(db, client_finto):
     assert righe[("scorrimento", "600")]["difforme"]
     assert "data assunzione idoneo diversa su SOL" in righe[("scorrimento", "500")]["note"]
     assert righe[("scorrimento", "500")]["url_punteggi"].endswith("callId=k")
-    dump = "\n".join(db.iterdump())
+    dump = "\n".join(x for x in db.iterdump() if "candidati_sol" not in x)  # spec 015: i nominativi solo nella tabella dei candidati
     assert "Verdi" not in dump and "XXXXXX00X00X000X" not in dump
 
 

@@ -272,9 +272,9 @@
     if (!f.file) { radice.innerHTML = `<p class="muted">Nessun bando da mostrare.</p>`; return; }
     const c = f.conteggi_conferme || {}, ufficio = !f.puo_confermare && v.tutto && v.punteggi;
     const testa = f.puo_confermare
-      ? `<p class="small" style="margin-top:0">Controllate le righe dei vostri bandi (in azzurro) e premete <b>Confermo</b>: accanto alla riga compare il vostro nome. Basta la conferma di uno degli RdP del bando. Negli scorrimenti la <b>sede di assegnazione</b> è letta dal provvedimento su URP: se non è giusta usate <b>Cambia</b>.
-         Se un dato è sbagliato (data, protocollo, nominativo) correggetelo su Selezioni Online: il file si aggiorna al prossimo aggiornamento e la conferma va rifatta.</p>
-         <div class="kpi"><div><b>${c.mie_confermate ?? 0} / ${c.mie ?? 0}</b><span>righe dei tuoi bandi confermate</span></div><div><b>${c.confermate ?? 0} / ${c.righe ?? 0}</b><span>confermate in tutto il file</span></div></div>`
+      ? `<p class="small" style="margin-top:0">Negli <b>scorrimenti</b> controllate le righe dei vostri bandi (in azzurro) e premete <b>Confermo</b>: accanto alla riga compare il vostro nome. Basta la conferma di uno degli RdP del bando. Negli scorrimenti la <b>sede di assegnazione</b> è letta dal provvedimento su URP: se non è giusta usate <b>Cambia</b>.
+         Se un dato è sbagliato (data, protocollo, nominativo) correggetelo su Selezioni Online: il file si aggiorna al prossimo aggiornamento e la conferma va rifatta. Graduatorie e bandi non si confermano: la colonna «Stato» dice se sono allineati con il file della segreteria o quali anomalie ci sono.</p>
+         <div class="kpi"><div><b>${c.mie_confermate ?? 0} / ${c.mie ?? 0}</b><span>scorrimenti dei tuoi bandi confermati</span></div><div><b>${c.confermate ?? 0} / ${c.righe ?? 0}</b><span>confermate in tutto il file</span></div></div>`
       : `<p class="muted small" style="margin-top:0">${ufficio ? `Conferme dei referenti: ${c.confermate ?? 0} righe su ${c.righe ?? 0}.` : "Righe dei file del monitoraggio; i dati personali si vedono solo sui tuoi bandi."}${v.anteprima ? " Anteprima: i pulsanti non registrano nulla." : ""}</p>`;
     radice.innerHTML = `<h2>File da inviare ${f.stato === "chiuso" ? `<span class="pillola p-na">monitoraggio chiuso</span>` : ""}</h2>${testa}
       <div class="schede" role="tablist" style="margin:8px 0">${[["scorrimenti", "Scorrimenti"], ["graduatorie", "Graduatorie e bandi"]].map(([k, t]) =>

@@ -396,7 +396,7 @@ def crea_blueprint(protezione=lambda f: f, utente_corrente=lambda: None,
     @protezione
     def api_sol_esci():
         (sessione_sol or sol_sessione).dimentica()
-        punteggi.dimentica_candidati()  # con la sessione si dimenticano anche i dati dei candidati
+        punteggi.dimentica_candidati()  # la copia in memoria; quelli salvati restano nel database (spec 015)
         return jsonify({"ok": True})
 
     @bp.post("/api/referenti/aggiorna")
@@ -769,6 +769,25 @@ def crea_blueprint(protezione=lambda f: f, utente_corrente=lambda: None,
             for chiave in ("testo", "testo_personalizzato"):
                 r.pop(chiave, None)
             risposta = jsonify(r)
+            risposta.headers["Cache-Control"] = "no-store"  # contiene nominativi
+            return risposta
+        finally:
+            conn.close()
+
+    @bp.get("/api/segreteria/controlli/<mese>")
+    @protezione
+    def api_segreteria_controlli(mese: str):
+        """Le anomalie rilevate dal confronto delle fonti (Selezioni Online, file della segreteria, URP) nei file del mese:
+        le stesse di «Da controllare prima di scaricare» del riepilogo (richiesta dell'utente del 2026-12-14)."""
+        if not _puo_decidere():
+            return jsonify({"error": "Riservato agli amministratori e alla segreteria"}), 403
+        from . import conferme, mensile
+        conn = _conn()
+        try:
+            m = mensile.leggi(conn, mese) if mensile.mese_valido(mese) else None
+            if not m:
+                return jsonify({"error": "Monitoraggio non trovato"}), 404
+            risposta = jsonify({"mese": mese, "titolo": comunicazioni.titolo_mese(m["mese_dati"]), "controlli": conferme.vista(conn, m, None)["controlli"]})
             risposta.headers["Cache-Control"] = "no-store"  # contiene nominativi
             return risposta
         finally:

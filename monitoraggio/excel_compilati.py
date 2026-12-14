@@ -192,9 +192,206 @@ def _riepilogo_scorrimenti(wb, per_foglio: dict, titolo: str) -> None:
 
 def _nomi_sol_punteggi(s, prot: str) -> list[dict]:
     """Di riserva, dall'ultima verifica dei punteggi su Selezioni Online: chi ha l'esito S con questo protocollo di assunzione."""
-    dati = punteggi._candidati.get(s["id"]) if s is not None else None
+    dati = punteggi.candidati(s["id"]) if s is not None else None
     return [{"nominativo": f"{(c.get('cognome') or '').upper()} {(c.get('nome') or '').upper()}".strip()}
             for c in (dati or {}).get("candidati", []) if norm_protocollo(c.get("numero_protocollo_assunzione_idoneo") or "") == prot]
+
+
+ESITI = {"V": "V Vincitore", "I": "I Idoneo", "S": "S Scorrimento"}
+SEGR_NON_SOL = "nel file della segreteria ma non su Selezioni Online"
+SOL_NON_SEGR = "su Selezioni Online ma non nel file della segreteria"
+
+
+def _contesto_persone(conn, m: dict) -> dict:
+    estratte = estrazione_sol.tutte(conn, m["mese"])
+    return {"conn": conn, "estratte": estratte, "sol": estrazione_sol.scorrimenti_sol(estratte) if estratte else {},
+            "seg_persone": verifica_file.persone_segreteria(conn, "scorrimento") or {}, "pdf_di": strutture.provvedimenti(conn)}
+
+
+def _nomi_urp(ctx: dict, prot_tutti: set[str]) -> list[set[str]] | None:
+    """Le parole dei punti del dispositivo dei provvedimenti su URP dell'atto (strutture.py); None se non ci sono o non sono letti."""
+    urls = [u for p in prot_tutti for u in ctx["pdf_di"].get(norm_protocollo(p), [])]
+    if not urls:
+        return None
+    punti = []
+    for url in urls:
+        _, lista = strutture.salvate(ctx["conn"], url)
+        if lista is None:
+            return None
+        punti += [set(a["parole"]) for a in lista]
+    return punti
+
+
+def _in_urp(punti: list[set[str]] | None, nome: str) -> bool | None:
+    chiave = set(verifica_file.nome_chiave(nome).split())
+    return None if punti is None or not chiave else any(chiave <= x for x in punti)
+
+
+def _candidati_sol(estratte: list[dict], s, r: dict) -> dict[str, dict]:
+    """Per nominativo, quello che risulta su SOL nel bando: esito e protocollo di assunzione (dall'estrazione o dall'ultima verifica)."""
+    candidati: dict[str, dict] = {}
+    for v in estratte or []:
+        if v["numero_bando"] == r.get("numero_bando"):
+            candidati[verifica_file.nome_chiave(v["nominativo"])] = {"esito": v.get("esito"), "protocollo": v["protocollo_assunzione"]}
+    if not candidati:
+        for c in ((punteggi.candidati(s["id"]) or {}).get("candidati", []) if s is not None else []):
+            candidati[verifica_file.nome_chiave(f"{c.get('cognome') or ''} {c.get('nome') or ''}")] = {
+                "esito": c.get("esito"), "protocollo": norm_protocollo(c.get("numero_protocollo_assunzione_idoneo") or "")}
+    return candidati
+
+
+DA_VERIFICARE = "anomalia da verificare"
+
+
+def _spiega(nome: str, caso: str, candidati: dict, atto: str, urp: bool | None, altro: str | None = None) -> tuple[str, tuple]:
+    """Il messaggio per persona (con il nome, per l'ufficio) e la sua categoria (per la difformità senza nomi).
+    Selezioni Online e file della segreteria non coincidono: è un'anomalia da verificare, l'errore può essere dell'una o dell'altro
+    (decisione dell'utente del 2026-12-14); si dice che cosa risulta su ciascuna fonte, compreso il provvedimento su URP se letto.
+    `urp`: la persona è nel provvedimento su URP (True/False) o non si sa (None)."""
+    if caso == SOL_NON_SEGR:
+        testo = (f"{nome}: su Selezioni Online ha il protocollo di assunzione di questo scorrimento ({atto}), ma nel file della segreteria "
+                 "non è tra gli assunti con questo atto")
+        if altro:
+            testo += f" (nel file della segreteria è assunto con un altro scorrimento del bando, prot. {altro})"
+        testo += {True: "; nel provvedimento su URP invece c'è", False: "; nel provvedimento su URP non c'è", None: ""}[urp]
+        return f"{testo}: {DA_VERIFICARE} (Selezioni Online o file della segreteria)", ("sol_in_piu", altro, urp)
+    su_urp = {True: "; nel provvedimento su URP c'è", False: "; nel provvedimento su URP però non c'è", None: ""}[urp]
+    c = candidati.get(verifica_file.nome_chiave(nome))
+    if not candidati:
+        return (f"{nome}: assunto con questo scorrimento nel file della segreteria, su Selezioni Online non c'è il suo protocollo di "
+                f"assunzione{su_urp}: {DA_VERIFICARE}"), ("senza_protocollo", None, urp)
+    if c is None:
+        return (f"{nome}: assunto con questo scorrimento nel file della segreteria, ma tra i candidati del bando su Selezioni Online "
+                f"non c'è nessuno con questo nome{su_urp}: {DA_VERIFICARE} (nome scritto diverso o bando sbagliato)"), ("non_trovato", None, urp)
+    if c["protocollo"]:
+        return (f"{nome}: assunto con questo scorrimento nel file della segreteria ({atto}), ma su Selezioni Online ha il protocollo "
+                f"di assunzione {c['protocollo']}{su_urp}: {DA_VERIFICARE}"), ("altro_protocollo", None, urp)
+    esito = (c["esito"] or "").strip().upper()[:1]
+    stato = f"è ancora «{ESITI.get(esito, esito)}»" if esito and esito != "S" else "ha l'esito S" if esito == "S" else "non ha l'esito"
+    return (f"{nome}: assunto con questo scorrimento nel file della segreteria ({atto}), ma su Selezioni Online {stato} senza "
+            f"protocollo di assunzione{su_urp}: {DA_VERIFICARE} (se l'assunzione c'è, su Selezioni Online va l'esito S con questo protocollo)"), \
+        ("senza_protocollo", None, urp)
+
+
+def _persone_scorrimento(ctx: dict, r: dict, s, prot: str, prot_tutti: set[str]) -> tuple[list, list[dict], list[str], list[tuple]]:
+    """Chi va nel file per questo scorrimento (dal file della segreteria, scritto come su SOL) e cosa non torna con SOL, per persona.
+    Ritorna (persone, persone della segreteria, problemi con i nomi, categorie dei problemi di SOL per la difformità)."""
+    sol, seg_persone = ctx["sol"], ctx["seg_persone"]
+    problemi: list[str] = []
+    categorie: list[tuple] = []
+    seg, doppi = [], []
+    for p in (p for pr in prot_tutti for p in seg_persone.get((r.get("numero_bando"), pr), [])):
+        (doppi if p["chiave"] in {x["chiave"] for x in seg} else seg).append(p)
+    if doppi:
+        problemi.append("nel file della segreteria compare più volte: " + ", ".join(p["nominativo"] for p in doppi))
+    nomi_sol = [p for pr in prot_tutti for p in sol.get(pr, []) if not p.get("numero_bando") or p["numero_bando"] == r.get("numero_bando")]
+    if not nomi_sol:
+        nomi_sol = [p for pr in prot_tutti for p in _nomi_sol_punteggi(s, pr)]
+    punti = _nomi_urp(ctx, prot_tutti)
+    if punti is not None and seg and not any(_in_urp(punti, p["nominativo"]) for p in seg):
+        punti = None  # nessuno della segreteria si ritrova nel PDF: i nomi non si leggono bene, il PDF non fa prova
+    urp = lambda nome: _in_urp(punti, nome)  # noqa: E731
+    # Su SOL l'RdP a volte scrive il protocollo dell'ultimo scorrimento anche sugli assunti con quelli precedenti (367.461,
+    # novembre 2026): se la persona è nel file della segreteria con un altro scorrimento dello stesso bando lo si dice.
+    altrove = {p["chiave"]: pr for (nb, pr), ps in seg_persone.items() if nb == r.get("numero_bando") and pr not in prot_tutti for p in ps}
+    gia_assunti: list[dict] = []
+    if seg and nomi_sol:
+        qui_seg = {p["chiave"] for p in seg}
+        gia_assunti = [x for x in nomi_sol if (k := verifica_file.nome_chiave(x["nominativo"])) not in qui_seg and k in altrove]
+        for x in gia_assunti:
+            testo, categoria = _spiega(x["nominativo"], SOL_NON_SEGR, {}, _atto_it(r, prot), urp(x["nominativo"]),
+                                       altrove[verifica_file.nome_chiave(x["nominativo"])])
+            problemi.append(testo)
+            categorie.append(categoria)
+        nomi_sol = [x for x in nomi_sol if x not in gia_assunti]
+    if seg:
+        come_su_sol = {verifica_file.nome_chiave(x["nominativo"]): x["nominativo"] for x in nomi_sol}
+        persone = [come_su_sol.get(p["chiave"], p["nominativo"]) for p in seg]  # stesse parole: scritto come su SOL (COGNOME NOME)
+        candidati = _candidati_sol(ctx["estratte"], s, r)
+        atto = _atto_it(r, prot)
+        if nomi_sol:
+            esito = verifica_file.confronta_persone(seg, nomi_sol, "nel file della segreteria", "su Selezioni Online")
+            for g in esito["gravi"]:
+                nome, _, caso = g.partition(": ")
+                if caso in (SEGR_NON_SOL, SOL_NON_SEGR):
+                    testo, categoria = _spiega(nome, caso, candidati, atto, urp(nome), altrove.get(verifica_file.nome_chiave(nome)))
+                    problemi.append(testo)
+                    categorie.append(categoria)
+                else:
+                    problemi.append(g)
+            problemi += esito["minori"]
+        elif not gia_assunti:
+            for p in seg:
+                testo, categoria = _spiega(p["nominativo"], SEGR_NON_SOL, candidati, atto, urp(p["nominativo"]))
+                problemi.append(testo)
+                categorie.append(categoria)
+    elif nomi_sol:
+        persone = [p["nominativo"] for p in nomi_sol]
+        problemi.append("nominativi da Selezioni Online: nel file della segreteria non ci sono")
+    else:
+        persone = [None]
+        problemi.append("nominativi non disponibili: né nel file della segreteria né su Selezioni Online")
+    return persone, seg, problemi, categorie
+
+
+def _atto_it(r: dict, prot: str) -> str:
+    return f"prot. {prot} del {_data_it(r.get('data'))}" if prot else "questo scorrimento"
+
+
+def _rilievi_senza_nomi(categorie: list[tuple], atto: str) -> list[str]:
+    """Le categorie dei problemi per persona come rilievi della difformità: senza nominativi, perché vanno anche nelle email
+    (Principio II); i nomi li vede l'ufficio nei controlli e il referente nei punteggi del suo bando. Sono anomalie da verificare:
+    l'errore può essere su Selezioni Online o nel file della segreteria."""
+    gruppi: dict[tuple, list[bool | None]] = {}
+    for c in categorie:
+        gruppi.setdefault(c[:2], []).append(c[2])
+    def urp(lista):
+        si, no = lista.count(True), lista.count(False)
+        if si == len(lista):
+            return "; nel provvedimento su URP c'è" if si == 1 else "; nel provvedimento su URP ci sono"
+        if no == len(lista):
+            return "; nel provvedimento su URP non c'è" if no == 1 else "; nel provvedimento su URP non ci sono"
+        return f"; nel provvedimento su URP: {si} sì, {no} no" if si or no else ""
+    testi = []
+    for (tipo, altro), lista in gruppi.items():
+        n = len(lista)
+        uno = n == 1
+        if tipo == "sol_in_piu":
+            testo = (f"{'1 persona ha' if uno else f'{n} persone hanno'} su Selezioni Online il protocollo di assunzione di questo "
+                     f"scorrimento ({atto}) ma nel file della segreteria non {'è' if uno else 'sono'} tra gli assunti con questo atto")
+            if altro:
+                testo += f" ({'è assunta' if uno else 'sono assunte'} con un altro scorrimento del bando, prot. {altro})"
+        else:
+            chi = "1 persona assunta" if uno else f"{n} persone assunte"
+            testo = f"{chi} con questo scorrimento nel file della segreteria " + {
+                "senza_protocollo": f"su Selezioni Online {'è' if uno else 'sono'} senza esito S e protocollo di assunzione",
+                "altro_protocollo": f"su Selezioni Online {'ha' if uno else 'hanno'} un altro protocollo di assunzione",
+                "non_trovato": f"su Selezioni Online non {'si trova' if uno else 'si trovano'} tra i candidati del bando"}[tipo]
+        testi.append(f"{PREFISSO_RILIEVO_PERSONE}{testo}{urp(lista)}: {DA_VERIFICARE} (Selezioni Online o file della segreteria)")
+    return testi
+
+
+PREFISSO_RILIEVO_PERSONE = "punteggi su Selezioni Online: "
+
+
+def rilievi_persone_scorrimenti(conn, mese: str, righe: list[dict]) -> None:
+    """Per le difformità del registro (spec 014, richiesta dell'utente del 2026-12-14: il referente deve vedere subito che i
+    punteggi segnati su SOL non vanno): aggiunge alle righe degli scorrimenti i rilievi per persona, senza nomi.
+    Segna `persone_sol_verificate` quando i dati di SOL per il bando ci sono: allora un rilievo sparito è corretto davvero."""
+    m = mensile.leggi(conn, mese)
+    scorrimenti = [r for r in righe if r.get("atto") == "scorrimento"]
+    if not m or not scorrimenti:
+        return
+    ctx = _contesto_persone(conn, m)
+    for r in scorrimenti:
+        s = _scheda(conn, r)
+        prot = str(r.get("protocollo") or "")
+        _, _, _, categorie = _persone_scorrimento(ctx, r, s, prot, scorrimenti_compilato._protocolli_riga(r))
+        r["persone_sol_verificate"] = bool(_candidati_sol(ctx["estratte"], s, r))
+        testi = _rilievi_senza_nomi(categorie, _atto_it(r, prot))
+        if testi:
+            r["note"] = list(dict.fromkeys([*(r.get("note") or []), *testi]))
+            r["difforme"] = True
 
 
 def annullati_urp(conn) -> set[str]:
@@ -220,9 +417,7 @@ def scorrimenti_del_mese(conn, m: dict, leggi=None) -> tuple[dict[str, list[list
     `leggi(urls)`: chiamata con i provvedimenti non ancora letti (la pagina li fa leggere in un thread)."""
     righe, fuori = _righe_del_mese(conn, m)
     dal, al = mensile.periodo_dati(m)
-    estratte = estrazione_sol.tutte(conn, m["mese"])
-    sol = estrazione_sol.scorrimenti_sol(estratte) if estratte else {}
-    seg_persone = verifica_file.persone_segreteria(conn, "scorrimento") or {}
+    ctx = _contesto_persone(conn, m)
     annullati = annullati_urp(conn)
     pdf_di = strutture.provvedimenti(conn)
     from . import conferme  # qui: conferme importa questo modulo
@@ -241,28 +436,8 @@ def scorrimenti_del_mese(conn, m: dict, leggi=None) -> tuple[dict[str, list[list
             continue
         s = _scheda(conn, r)
         problemi = _mancanze_fonti(r)
-        seg, doppi = [], []
-        for p in (p for pr in prot_tutti for p in seg_persone.get((r.get("numero_bando"), pr), [])):
-            (doppi if p["chiave"] in {x["chiave"] for x in seg} else seg).append(p)
-        if doppi:
-            problemi.append("nel file della segreteria compare più volte: " + ", ".join(p["nominativo"] for p in doppi))
-        nomi_sol = [p for pr in prot_tutti for p in sol.get(pr, []) if not p.get("numero_bando") or p["numero_bando"] == r.get("numero_bando")]
-        if not nomi_sol:
-            nomi_sol = [p for pr in prot_tutti for p in _nomi_sol_punteggi(s, pr)]
-        if seg:
-            come_su_sol = {verifica_file.nome_chiave(x["nominativo"]): x["nominativo"] for x in nomi_sol}
-            persone = [come_su_sol.get(p["chiave"], p["nominativo"]) for p in seg]  # stesse parole: scritto come su SOL (COGNOME NOME)
-            if nomi_sol:
-                esito = verifica_file.confronta_persone(seg, nomi_sol, "nel file della segreteria", "su Selezioni Online")
-                problemi += esito["gravi"] + esito["minori"]
-            else:
-                problemi.append("su Selezioni Online nessun assunto con questo protocollo (dati SOL da aggiornare)")
-        elif nomi_sol:
-            persone = [p["nominativo"] for p in nomi_sol]
-            problemi.append("nominativi da Selezioni Online: nel file della segreteria non ci sono")
-        else:
-            persone = [None]
-            problemi.append("nominativi non disponibili: né nel file della segreteria né su Selezioni Online")
+        persone, seg, problemi_persone, _ = _persone_scorrimento(ctx, r, s, prot, prot_tutti)
+        problemi += problemi_persone
         tipo = scorrimenti_compilato._tipologia_attesa(r, seg or None)
         if "tipologia da completare nel file" in (r.get("note") or []):
             problemi.append("tipologia da completare nel file della segreteria: indicata quella ricavata dal titolo del documento")
@@ -292,7 +467,7 @@ def scorrimenti_del_mese(conn, m: dict, leggi=None) -> tuple[dict[str, list[list
             controlli.append(_controllo(r, problemi))
 
     # assunti da scorrimento su SOL nel periodo che nel monitoraggio non ci sono: solo un controllo, non vanno nel file
-    for prot, lista in sorted(sol.items()):
+    for prot, lista in sorted(ctx["sol"].items()):
         lista = [p for p in lista if dal <= (p.get("data") or "") <= al]
         if prot in usati_sol or prot in fuori or not lista:
             continue
@@ -333,6 +508,93 @@ def _riga_vuota_graduatoria(r: dict, s) -> list:
     return v
 
 
+def data_iso_it(v) -> str:
+    """«05/11/2026», una data o un ISO -> «2026-11-05» ("" se non si legge)."""
+    if isinstance(v, (datetime, date)):
+        return v.strftime("%Y-%m-%d")
+    t = str(v or "").strip()
+    if len(t) >= 10 and t[2] == "/" and t[5] == "/":
+        return f"{t[6:10]}-{t[3:5]}-{t[0:2]}"
+    return t[:10] if len(t) >= 10 and t[4] == "-" else ""
+
+
+def _candidati_verifica(conn, r: dict, s, prot: set[str]) -> tuple[list[list], str]:
+    """Le righe del file per i candidati letti da SOL (tutte le sedi del bando) e quando sono stati letti; con più graduatorie
+    sulla stessa scheda (rettifiche) restano quelle di questo atto, e chi non ha il protocollo."""
+    ids = list(r.get("sedi_ids") or ([s["id"]] if s is not None else []))
+    righe, letti = [], []
+    for sid in ids:
+        sc = s if s is not None and s["id"] == sid else conn.execute("SELECT * FROM scheda WHERE id = ?", (sid,)).fetchone()
+        dati = punteggi.candidati(sid, conn) if sc is not None else None
+        if not dati:
+            continue
+        letti.append(dati["verificato_il"])
+        righe += [v for v, _ in punteggi.righe_excel_scheda(sc, conn)]
+    i = punteggi.INTESTAZIONI_EXCEL.index("Numero Protocollo Graduatoria")
+    norm = {norm_protocollo(p) for p in prot}
+    proprie = [v for v in righe if not v[i] or norm_protocollo(str(v[i])) in norm]
+    if any(v[i] for v in proprie):
+        righe = proprie
+    return righe, (min(letti) if letti else "")
+
+
+def _confronto_graduatoria(r: dict, prot: set[str], in_graduatoria: list[dict], seg: list[dict], segreteria_caricata: bool) -> list[str]:
+    """Selezioni Online e file della segreteria: nominativi, numero dei candidati in graduatoria, protocollo e data della graduatoria.
+    Le differenze sono anomalie da verificare (richiesta dell'utente del 2026-12-14)."""
+    nota: list[str] = []
+    atto = f"prot. {r.get('protocollo') or '/'.join(sorted(prot))} del {_data_it(r.get('data'))}"
+    if not in_graduatoria:
+        return ["su Selezioni Online nessun candidato in graduatoria per questo atto: anomalia da verificare"]
+    if segreteria_caricata:
+        if not seg:
+            nota.append("nel file della segreteria non ci sono i nominativi di questa graduatoria: anomalia da verificare")
+        else:
+            if len(seg) != len(in_graduatoria):
+                nota.append(f"in graduatoria {len(in_graduatoria)} candidati su Selezioni Online e {len(seg)} nel file della segreteria: "
+                            "anomalia da verificare")
+            nota += verifica_file.confronta_persone(in_graduatoria, seg, "su Selezioni Online", "nel file della segreteria", con_punteggi=True)["gravi"]
+    norm = {norm_protocollo(p) for p in prot}
+    altro_prot = [c for c in in_graduatoria if c.get("protocollo") and c["protocollo"] not in norm]
+    senza_prot = [c for c in in_graduatoria if not c.get("protocollo")]
+    altra_data = [c for c in in_graduatoria if c.get("data") and r.get("data") and c["data"] != r["data"]]
+    if altro_prot:
+        nota.append(f"su Selezioni Online {len(altro_prot)} candidati hanno il protocollo della graduatoria "
+                    f"{', '.join(sorted({c['protocollo'] for c in altro_prot}))} invece dell'atto ({atto}): anomalia da verificare")
+    if senza_prot:
+        nota.append(f"su Selezioni Online {len(senza_prot)} candidati in graduatoria senza protocollo della graduatoria: da valorizzare")
+    if altra_data:
+        nota.append(f"su Selezioni Online {len(altra_data)} candidati hanno la data della graduatoria "
+                    f"{', '.join(sorted({_data_it(c['data']) for c in altra_data}))} invece di quella dell'atto ({atto}): anomalia da verificare")
+    return nota
+
+
+def _bando_non_in_segreteria(conn) -> str:
+    from . import segreteria  # qui: evita un import circolare
+    v = segreteria.versione_in_uso(conn)
+    quando = f" (quello in uso è stato caricato il {_data_it(v['caricata_il'][:10])})" if v and v.get("caricata_il") else ""
+    return (f"bando pubblicato (su URP o Selezioni Online) che non è nel file della segreteria{quando}: anomalia da verificare, "
+            "probabilmente il file della segreteria va aggiornato")
+
+
+def _graduatoria_fuori_estrazione(conn, m: dict, estratte: list[dict], r: dict, prot: set[str]) -> str:
+    """Perché una graduatoria del monitoraggio non è nell'estrazione «Punteggi» caricata (richiesta dell'utente del 2026-12-14:
+    il vecchio messaggio non faceva capire se era un errore). Estrazione vecchia, protocollo diverso o mancante su SOL."""
+    if not estratte:
+        return "estrazione «Punteggi» di Selezioni Online non caricata"
+    del_bando = [v for v in estratte if v["numero_bando"] == r.get("numero_bando")]
+    if not del_bando:
+        caricate = [x["caricato_il"] for x in (estrazione_sol.caricata(conn, m["mese"], t) for t in estrazione_sol.TABELLE) if x and x.get("caricato_il")]
+        quando = f" (caricata il {_data_it(max(caricate)[:10])})" if caricate else ""
+        return (f"l'estrazione «Punteggi» caricata{quando} non ha questo bando: probabilmente è stata fatta prima della graduatoria, "
+                "va ricaricata aggiornata")
+    altri = sorted({v["protocollo_graduatoria"] for v in del_bando if v["protocollo_graduatoria"]} - {norm_protocollo(p) for p in prot})
+    if altri:
+        return (f"nell'estrazione «Punteggi» i candidati del bando hanno il protocollo di graduatoria {', '.join(altri)}, non "
+                f"{', '.join(sorted(prot))} come nel monitoraggio: anomalia da verificare (protocollo su Selezioni Online o atto del monitoraggio)")
+    return ("nell'estrazione «Punteggi» i candidati del bando non hanno il protocollo della graduatoria: su Selezioni Online va "
+            "valorizzato (numero e data del protocollo della graduatoria)")
+
+
 def graduatorie_del_mese(conn, m: dict, mobilita_numeri: set[str]) -> tuple[dict, dict, list[dict]]:
     """Le righe del file graduatorie e bandi per foglio, il gruppo di profili di ogni graduatoria e i controlli da guardare nel
     monitoraggio prima di scaricarlo (il file non ha evidenziazioni né note: richiesta dell'utente del 2026-12-14)."""
@@ -357,7 +619,8 @@ def graduatorie_del_mese(conn, m: dict, mobilita_numeri: set[str]) -> tuple[dict
             valori[6] = valori[6] or _data_it(r.get("data"))
         else:
             valori = [r.get("codice") or r.get("numero_bando"), None, None, None, None, r.get("protocollo"), _data_it(r.get("data"))]
-        nota = _mancanze_fonti(r) + (["non risulta su Selezioni Online"] if s is None else [])
+        nota = [_bando_non_in_segreteria(conn) if t == "non risulta nel file della segreteria" else t for t in _mancanze_fonti(r)] \
+            + (["non risulta su Selezioni Online"] if s is None else [])
         vuote = [h for h, v in zip(excel_mese.INTESTAZIONI_BANDI, valori) if v in (None, "")]
         if vuote:
             nota.append(f"dati mancanti: {', '.join(vuote)}")
@@ -371,6 +634,8 @@ def graduatorie_del_mese(conn, m: dict, mobilita_numeri: set[str]) -> tuple[dict
     blocco = itertools.count()
     elenco = sorted((r for r in righe if r["atto"] == "graduatoria"),
                     key=lambda r: (ordine[verifica_file.gruppo_della_riga(r, pb)], r.get("codice") or "", r.get("data") or ""))
+    caricata_il = max([x["caricato_il"] for x in (estrazione_sol.caricata(conn, m["mese"], t) for t in estrazione_sol.TABELLE)
+                       if x and x.get("caricato_il")] or [""])
     for r in elenco:
         s = _scheda(conn, r)
         prot = estrazione_sol._protocolli_riga(r)
@@ -381,37 +646,40 @@ def graduatorie_del_mese(conn, m: dict, mobilita_numeri: set[str]) -> tuple[dict
         foglio = "Graduatorie mobilità" if mobilita(r) else "Graduatorie pubblicate"
         b = next(blocco)
         gruppo_di[b] = verifica_file.gruppo_della_riga(r, pb)
-        if candidati:
+        seg = [p for pr in prot for p in (seg_persone or {}).get((r.get("numero_bando"), pr), [])]
+        # I candidati: dalla lettura dei punteggi su Selezioni Online fatta dal software (spec 015, senza scaricare l'export),
+        # o dall'estrazione «Punteggi» caricata se ha la graduatoria ed è più recente.
+        da_verifica, letti_il = _candidati_verifica(conn, r, s, prot)
+        usa_estrazione = bool(candidati) and (not da_verifica or caricata_il >= letti_il)
+        if usa_estrazione:
             codici = {c["codice_bando"] for c in candidati}
             esclusi = [v for v in estratte if not v["protocollo_graduatoria"] and v["codice_bando"] in codici]  # non entrati in graduatoria
             candidati = _per_bando(candidati)
             # chi non è entrato in graduatoria va in fondo al blocco del suo bando
             ordinati = [v for c in dict.fromkeys(x["codice_bando"] for x in candidati)
                         for v in [*(x for x in candidati if x["codice_bando"] == c), *sorted((x for x in esclusi if x["codice_bando"] == c), key=_ordine_graduatoria)]]
-            seg = [p for pr in prot for p in (seg_persone or {}).get((r.get("numero_bando"), pr), [])]
-            if seg_persone is not None:
-                esito = verifica_file.confronta_persone([{"nominativo": c["nominativo"], "posizione": c["posizione"], "punteggio": c["punteggio"]} for c in candidati],
-                                                        seg or None, "su Selezioni Online", "nel file della segreteria", con_punteggi=True)
-                nota += esito["gravi"]
-                if not seg:
-                    nota.append("nel file della segreteria non ci sono i nominativi di questa graduatoria")
-            if nota:
-                controlli.append(_controllo(r, nota))
-            for v in ordinati:
-                fogli[foglio].append(([v["colonne"].get(h) for h in punteggi.INTESTAZIONI_EXCEL], b))
-            continue
-        da_verifica = punteggi.righe_excel_scheda(s) if s is not None else []
-        if da_verifica:
-            nota.append("candidati dall'ultima verifica dei punteggi su Selezioni Online (estrazione «Punteggi» non caricata o senza questa graduatoria)")
-            if any(giallo for _, giallo in da_verifica):
-                nota.append("candidati con esito ma senza protocollo della graduatoria su Selezioni Online")
+            in_graduatoria = [{"nominativo": c["nominativo"], "posizione": c["posizione"], "punteggio": c["punteggio"],
+                               "protocollo": c["protocollo_graduatoria"], "data": c["data_graduatoria"]} for c in candidati]
+            righe_file = [[v["colonne"].get(h) for h in punteggi.INTESTAZIONI_EXCEL] for v in ordinati]
+        elif da_verifica:
+            i = {h: punteggi.INTESTAZIONI_EXCEL.index(h) for h in ("Cognome", "Nome", "Graduatoria", "Totale Punteggi",
+                                                                  "Numero Protocollo Graduatoria", "Data Protocollo Graduatoria")}
+            in_graduatoria = [{"nominativo": f"{v[i['Cognome']] or ''} {v[i['Nome']] or ''}".strip(), "posizione": v[i["Graduatoria"]],
+                               "punteggio": v[i["Totale Punteggi"]], "protocollo": norm_protocollo(str(v[i["Numero Protocollo Graduatoria"]] or "")),
+                               "data": data_iso_it(v[i["Data Protocollo Graduatoria"]])}
+                              for v in da_verifica if v[i["Graduatoria"]] not in (None, "")]
+            righe_file = da_verifica
+        else:
+            nota.append(f"{_graduatoria_fuori_estrazione(conn, m, estratte, r, prot)}; candidati non disponibili: collegarsi a "
+                        "Selezioni Online ed eseguire la verifica dei punteggi")
             controlli.append(_controllo(r, nota))
-            for valori, _ in da_verifica:
-                fogli[foglio].append((valori, b))
+            fogli[foglio].append((_riga_vuota_graduatoria(r, s), b))
             continue
-        nota.append("candidati non disponibili da Selezioni Online: caricare l'estrazione «Punteggi» o eseguire la verifica dei punteggi")
-        controlli.append(_controllo(r, nota))
-        fogli[foglio].append((_riga_vuota_graduatoria(r, s), b))
+        nota += _confronto_graduatoria(r, prot, in_graduatoria, seg, seg_persone is not None)
+        if nota:
+            controlli.append(_controllo(r, nota))
+        for valori in righe_file:
+            fogli[foglio].append((valori, b))
 
     # graduatorie dell'estrazione nel periodo che nel monitoraggio non ci sono: solo un controllo, non vanno nel file
     for k, g in gruppi.items():

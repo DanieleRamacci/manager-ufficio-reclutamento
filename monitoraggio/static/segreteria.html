@@ -74,6 +74,11 @@
       <div class="riga" style="margin:8px 0"><label>Stato <select id="a-stato"><option value="aperta">Aperte</option><option value="risolta">Risolte</option><option value="">Tutte</option></select></label></div>
       <div id="a-corpo"><p class="muted">Caricamento…</p></div>
     </section>
+    <section>
+      <div class="tra"><h2 style="margin:0">Rilevate dal confronto delle fonti</h2><label>Monitoraggio <select id="a-mese"></select></label></div>
+      <p class="muted small">Calcolate dal software confrontando il vostro file con Selezioni Online (candidati, protocolli, date, assunti) e con URP: sono anomalie da verificare, l'errore può essere nel file della segreteria o su Selezioni Online. Spariscono quando le fonti tornano a coincidere.</p>
+      <div id="a-controlli"><p class="muted">Caricamento…</p></div>
+    </section>
   </div>
 
   <div id="pannello-protocollo" hidden>
@@ -110,7 +115,7 @@ function apriScheda(quale) {
   history.replaceState(null, "", quale === "file" ? location.pathname : `#${quale}`);
   if (quale === "protocollo") caricaProtocolli();
   if (quale === "riepilogo") caricaMesiRiepilogo();
-  if (quale === "anomalie") caricaAnomalie();
+  if (quale === "anomalie") { caricaAnomalie(); caricaControlli(); }
 }
 $("tab-anomalie").onclick = () => apriScheda("anomalie");
 
@@ -124,6 +129,30 @@ async function caricaAnomalie() {
   } catch (err) { $("a-corpo").innerHTML = `<div class="errore">${esc(err.message)}</div>`; }
 }
 $("a-stato").onchange = caricaAnomalie;
+// le anomalie rilevate dal confronto delle fonti nel mese scelto (richiesta del 2026-12-14)
+async function caricaControlli() {
+  const box = $("a-controlli");
+  if (!$("a-mese").options.length) {
+    let d;
+    try { d = await chiama("/api/segreteria/riepilogo"); } catch (err) { box.innerHTML = `<div class="errore">${esc(err.message)}</div>`; return; }
+    if (!d.monitoraggi.length) { box.innerHTML = `<p class="muted small">Nessun monitoraggio.</p>`; return; }
+    d.monitoraggi.forEach(m => $("a-mese").add(new Option(`${m.titolo}${m.stato === "chiuso" ? " (chiuso)" : ""}`, m.mese)));
+    const aperto = d.monitoraggi.find(m => m.stato !== "chiuso");
+    if (aperto) $("a-mese").value = aperto.mese;
+    $("a-mese").onchange = caricaControlli;
+  }
+  const mese = $("a-mese").value;
+  box.innerHTML = `<p class="muted small">Caricamento (il confronto può richiedere qualche secondo)…</p>`;
+  let r;
+  try { r = await chiama(`/api/segreteria/controlli/${encodeURIComponent(mese)}`); } catch (err) { box.innerHTML = `<div class="errore">${esc(err.message)}</div>`; return; }
+  if ($("a-mese").value !== mese) return;
+  const elenco = (titolo, voci) => !voci.length ? "" : `<h3 style="margin:12px 0 4px">${titolo} <span class="pillola p-warn">${voci.length}</span></h3>`
+    + `<div class="scroll"><table><thead><tr><th>Bando</th><th>Prot.</th><th>Data</th><th>Cosa non torna</th></tr></thead><tbody>${voci.map(v =>
+      `<tr><td>${esc(v.codice || "")}</td><td class="mono small">${esc(v.protocollo || "")}</td><td>${esc(App.dataIt(v.data))}</td>
+       <td><ul class="controlli">${v.problemi.map(p => `<li>${esc(p)}</li>`).join("")}</ul></td></tr>`).join("")}</tbody></table></div>`;
+  box.innerHTML = (elenco("Scorrimenti", r.controlli.scorrimenti) + elenco("Graduatorie e bandi", r.controlli.graduatorie))
+    || `<p class="muted small">Nel monitoraggio di ${esc(r.titolo)} le fonti coincidono: niente da verificare.</p>`;
+}
 $("nuova-anomalia").onclick = () => {
   const bando = prompt("Bando (es. 367.500 o il codice completo):", "");
   if (bando && bando.trim()) App.segnalaAnomalia({ numero_bando: bando.trim(), codice: bando.trim() }, caricaAnomalie);

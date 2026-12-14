@@ -6,6 +6,10 @@ chi tra loro ha seguito l'atto). Niente email e niente anomalie: chi non conferm
 L'unico dato che il referente corregge qui è la sede di assegnazione degli scorrimenti (viene dal PDF del provvedimento,
 non da Selezioni Online): la sede scelta dalla lista o scritta a mano vale nel file scaricato.
 
+Graduatorie e bandi pubblicati non si confermano (decisione dell'utente del 2026-12-14: «per le graduatorie mi basta sapere
+se ci sono anomalie o se tutto è allineato»): ogni graduatoria e ogni bando ha lo stato, «allineato» o le anomalie del
+confronto delle fonti (gli stessi controlli di «Da controllare prima di scaricare»).
+
 Una conferma vale finché la riga resta la stessa (impronta dei suoi dati); nelle graduatorie una conferma per graduatoria,
 sulla sua prima riga. Fuori dai propri bandi il referente vede le righe senza i dati personali.
 """
@@ -146,14 +150,31 @@ def svuota_cache(mese: str | None = None) -> None:
         _cache.clear()
 
 
+def _anomalie_per_riga(controlli: list[dict]) -> dict[tuple, list[str]]:
+    """I controlli di graduatorie e bandi per (numero bando, protocollo) e per numero bando (se ce n'è uno solo)."""
+    per: dict[tuple, list[str]] = {}
+    per_bando: dict[str, list[list[str]]] = {}
+    for c in controlli:
+        nb = norm_numero_bando(_testo(c.get("codice"))) or _testo(c.get("codice"))
+        per.setdefault((nb, norm_protocollo(_testo(c.get("protocollo")))), []).extend(c["problemi"])
+        per_bando.setdefault(nb, []).append(c["problemi"])
+    for nb, liste in per_bando.items():
+        if len(liste) == 1:
+            per[(nb, None)] = liste[0]
+    return per
+
+
 def vista(conn, m: dict, emails: set[str] | None, fresco: bool = False) -> dict:
-    """I due file con lo stato delle conferme. `emails` None: l'ufficio (vede tutto, non conferma); altrimenti il referente,
-    che conferma le righe dei bandi di cui è RdP e vede i dati personali solo in quelle."""
+    """I due file con lo stato delle conferme. `emails` None: vede tutto (ufficio, dirigenti); altrimenti il referente,
+    che conferma le righe degli scorrimenti dei bandi di cui è RdP e vede i dati personali solo nei suoi bandi.
+    Graduatorie e bandi non si confermano: hanno `anomalie` (vuoto = allineato)."""
     dati = _file_compilati(conn, m, fresco)
     confermate = valide(conn, m["mese"])
     rdp = rdp_per_bando(conn)
     miei = None if emails is None else {n for n, persone in rdp.items() if emails & {p["email"] for p in persone}}
-    conteggi = {"righe": 0, "confermate": 0, "mie": 0, "mie_confermate": 0}
+    conteggi = {"righe": 0, "confermate": 0, "mie": 0, "mie_confermate": 0, "graduatorie": 0, "graduatorie_allineate": 0}
+    proprie = emails or set()
+    anomalie = _anomalie_per_riga(dati["controlli"]["graduatorie"])
     for tipo in FILE:
         for foglio in dati["file"][tipo]["fogli"]:
             meta = _meta_foglio(foglio["nome"], foglio)
@@ -162,15 +183,24 @@ def vista(conn, m: dict, emails: set[str] | None, fresco: bool = False) -> dict:
                 if x is None:
                     continue
                 c = confermate.get((tipo, x["chiave"]))
-                x["conferma"] = ({**{k: c[k] for k in ("nome", "quando", "sede", "sede_origine")}, "mia": bool(emails and c["email"] in emails)}
+                x["conferma"] = ({**{k: c[k] for k in ("nome", "quando", "sede", "sede_origine")}, "mia": c["email"] in proprie}
                                  if c and c["impronta"] == x["impronta"] else None)
                 x["rdp"] = [p["nome"] for p in rdp.get(x["numero_bando"], [])]
                 x["mia"] = miei is not None and x["numero_bando"] in miei
-                if x["prima"]:
+                x["puo"] = tipo == "scorrimenti" and x["mia"]  # solo gli scorrimenti si confermano, dall'RdP del bando
+                if tipo == "graduatorie":
+                    prot = x["chiave"].rsplit("|", 1)[-1]
+                    testi = anomalie.get((x["numero_bando"], prot)) or anomalie.get((x["numero_bando"], None)) or []
+                    x["n_anomalie"] = len(testi)
+                    x["anomalie"] = testi if miei is None or x["mia"] else []  # possono avere nominativi: solo sui propri bandi
+                    if x["prima"]:
+                        conteggi["graduatorie"] += 1
+                        conteggi["graduatorie_allineate"] += not testi
+                elif x["prima"]:
                     conteggi["righe"] += 1
                     conteggi["confermate"] += bool(x["conferma"])
-                    conteggi["mie"] += x["mia"]
-                    conteggi["mie_confermate"] += bool(x["mia"] and x["conferma"])
+                    conteggi["mie"] += x["puo"]
+                    conteggi["mie_confermate"] += bool(x["puo"] and x["conferma"])
                 if miei is not None and not x["mia"]:  # fuori dai suoi bandi: niente dati personali
                     for k in personali:
                         if riga[k] not in (None, ""):
@@ -199,12 +229,14 @@ def nome_di(conn, email: str, utente: str | None = None) -> str:
 
 
 def conferma(conn, m: dict, emails: set[str], dati: dict, utente: str | None = None) -> dict:
-    """Conferma una riga (e, sugli scorrimenti, la sede). Solo un RdP del bando, solo a monitoraggio aperto."""
+    """Conferma una riga di scorrimento (e la sede), solo un RdP del bando e solo a monitoraggio aperto."""
     if m["stato"] != "aperto":
         raise PermissionError("Il monitoraggio è chiuso: le conferme non si possono più cambiare")
     tipo, chiave = dati.get("file"), str(dati.get("chiave") or "")
     if tipo not in FILE or not chiave:
         raise ValueError("Riga non indicata")
+    if tipo == "graduatorie":
+        raise PermissionError("Graduatorie e bandi non si confermano: basta che siano allineati")
     x = _riga_della_chiave(conn, m, tipo, chiave)
     if not x:
         raise LookupError("La riga non c'è più nel file: ricarica la pagina")

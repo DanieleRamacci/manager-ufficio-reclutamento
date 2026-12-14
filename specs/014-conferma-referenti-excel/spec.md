@@ -6,6 +6,8 @@
 
 **Status**: Realizzata il 2026-12-14 («procedi a implementare così vediamo come va»), da provare sul monitoraggio di novembre 2026. Per D1 è applicata la proposta (file intero in pagina, nominativi e dati personali solo sulle righe dei propri bandi, niente download per i referenti), in attesa di conferma esplicita.
 
+**Decisioni successive (2026-12-14)**: «per le graduatorie mi basta sapere se ci sono anomalie o se tutto è allineato». Si confermano solo gli scorrimenti, dagli RdP del bando. Graduatorie e bandi pubblicati non si confermano: ogni graduatoria e ogni bando ha una colonna «Stato», con «allineato» oppure il numero di anomalie e il loro elenco (gli stessi controlli di «Da controllare prima di scaricare»). Il dettaglio, che può contenere nominativi, lo vedono l'ufficio e gli RdP del bando; gli altri referenti vedono solo il numero.
+
 **Dove**: nella pagina del monitoraggio (area referenti e sito), scheda «File da inviare e conferme»; per l'ufficio, colonna «Conferma» nei file mostrati in «Riepilogo e revisione». Codice: `monitoraggio/conferme.py`, rotte in `monitoraggio/consulta.py`, vista in `App.vistaExcel`.
 
 **Input**: Richieste dell'utente del 2026-12-14:

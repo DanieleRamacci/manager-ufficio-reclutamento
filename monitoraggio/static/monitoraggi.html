@@ -731,7 +731,8 @@
         <section><div class="tra"><h2 style="margin:0">File da inviare</h2>
             <div class="riga"><a class="pulsante primario" id="scarica-scorrimenti-compilato" href="${scarica.scorrimenti}">Scarica scorrimenti</a><a class="pulsante primario" id="scarica-graduatorie-compilato" href="${scarica.graduatorie}">Scarica graduatorie e bandi</a></div></div>
           <p class="muted small">Compilati dal software con quello che risulta nel monitoraggio, senza evidenziazioni né note: qui sotto si vedono come si scaricano, foglio per foglio.
-            Colonna «Conferma»: chi tra gli RdP del bando ha confermato la riga dalla pagina dei referenti${v.conteggi_conferme ? ` (<b>${v.conteggi_conferme.confermate} righe confermate su ${v.conteggi_conferme.righe}</b>)` : ""}; «sede cambiata» se ha scelto un'altra sede di assegnazione, che va nel file al posto di quella letta dal provvedimento.</p>
+            Negli scorrimenti la colonna «Conferma» dice chi tra gli RdP del bando ha confermato la riga dalla pagina dei referenti («sede cambiata» se ha scelto un'altra sede di assegnazione, che va nel file al posto di quella letta dal provvedimento)${v.conteggi_conferme ? `: <b>${v.conteggi_conferme.confermate} su ${v.conteggi_conferme.righe}</b>` : ""}.
+            Graduatorie e bandi non si confermano: la colonna «Stato» dice se sono allineati o quali anomalie ci sono${v.conteggi_conferme ? ` (<b>${v.conteggi_conferme.graduatorie_allineate} allineati su ${v.conteggi_conferme.graduatorie}</b>)` : ""}.</p>
           <div class="schede" role="tablist" style="margin:8px 0">${[["scorrimenti", `Scorrimenti (${k.persone_scorrimenti})`], ["graduatorie", `Graduatorie e bandi (${k.graduatorie + k.graduatorie_mobilita} graduatorie, ${k.bandi + k.mobilita} bandi)`]].map(([x, t]) =>
             `<button type="button" role="tab" data-file-vista="${x}" aria-selected="${stato.fileVista === x}">${t}</button>`).join("")}</div>
           <div class="small muted" id="nome-file-vista"></div><div id="vista-file"></div></section>
@@ -758,7 +759,9 @@
         const f = v.file[stato.fileVista];
         $("nome-file-vista").textContent = f.nome;
         stato.memoriaFile = stato.memoriaFile || { scorrimenti: {}, graduatorie: {} };
-        App.vistaExcel($("vista-file"), f, stato.fileVista, { conferme: true, puoConfermare: false, memoria: stato.memoriaFile[stato.fileVista] });
+        // scorrimenti: chi tra gli RdP ha confermato; graduatorie e bandi: allineato o le anomalie (decisioni del 2026-12-14)
+        App.vistaExcel($("vista-file"), f, stato.fileVista, { conferme: true, puoConfermare: false, memoria: stato.memoriaFile[stato.fileVista],
+          chiConferma: () => "da confermare (RdP)" });
         document.querySelectorAll("[data-file-vista]").forEach(b => b.setAttribute("aria-selected", String(b.dataset.fileVista === stato.fileVista)));
       };
       document.querySelectorAll("[data-file-vista]").forEach(b => b.onclick = () => { stato.fileVista = b.dataset.fileVista; vista(); });

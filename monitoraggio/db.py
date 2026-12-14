@@ -781,6 +781,8 @@ def inizializza(conn: sqlite3.Connection) -> None:
     conn.executescript(strutture.SCHEMA_ELENCO)
     from . import conferme  # spec 014: conferme dei referenti riga per riga
     conn.executescript(conferme.SCHEMA)
+    from . import punteggi  # spec 015: candidati letti da Selezioni Online, salvati per il confronto e i file del mese
+    conn.executescript(punteggi.SCHEMA_CANDIDATI)
     sql_utente = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'utente'").fetchone()[0]
     if "'supporto'" not in sql_utente:  # versioni 24, 26 e 2026-12-14: ruoli dirigente, segreteria e supporto; SQLite non cambia un CHECK, si ricrea la tabella
         email = "email" if "email" in {r[1] for r in conn.execute("PRAGMA table_info(utente)")} else "NULL"

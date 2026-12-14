@@ -2,8 +2,10 @@
 
 Per ogni scheda SOL con graduatoria nel periodo si leggono, con la sessione dell'utente, le domande
 e i candidati con i punteggi (esito V vincitore, I idoneo, S scorrimento; protocollo della
-graduatoria). Nel database vanno solo i conteggi; l'elenco dei candidati resta in memoria per la
-sessione e finisce solo nella pagina e nell'Excel scaricato (constitution, Principio II).
+graduatoria). Dalla spec 015 (decisione dell'utente del 2026-12-14) l'elenco dei candidati si salva anche
+nel database (tabella candidati_sol, l'ultima lettura per scheda): serve ai file del mese e al confronto
+con il file della segreteria senza scaricare e ricaricare l'export «Punteggi», e non si perde a un riavvio.
+I nominativi restano visibili solo agli utenti autenticati e non vanno mai nei log (constitution, Principio II).
 """
 import calendar
 import io
@@ -21,7 +23,15 @@ from .normalizza import data_iso, protocollo
 log = logging.getLogger(__name__)
 _in_corso = threading.Lock()
 _avanzamento = {"fatti": 0, "totale": 0}
-_candidati: dict[int, dict] = {}   # scheda_id -> {"verificato_il", "candidati"} (solo in memoria)
+_candidati: dict[int, dict] = {}   # scheda_id -> {"verificato_il", "candidati"}: copia in memoria di candidati_sol
+
+SCHEMA_CANDIDATI = """
+CREATE TABLE IF NOT EXISTS candidati_sol (
+    scheda_id INTEGER PRIMARY KEY,
+    verificato_il TEXT NOT NULL,
+    candidati TEXT NOT NULL
+);
+"""
 
 ESITI_CANDIDATO = {"V": "vincitori", "I": "idonei", "S": "scorrimento"}
 
@@ -326,6 +336,8 @@ def verifica_schede(conn, schede: list, dal: str, al: str, intestazioni: dict, c
                 scorr = scorrimenti_candidati(n["candidati"])
                 e, msg = esito(n["domande"], n["con_punteggi"], c["senza_protocollo"]), None
                 _candidati[s["id"]] = {"verificato_il": ora, "candidati": n["candidati"]}
+                conn.execute("INSERT OR REPLACE INTO candidati_sol (scheda_id, verificato_il, candidati) VALUES (?, ?, ?)",
+                             (s["id"], ora, json.dumps(n["candidati"], ensure_ascii=False, default=str)))
             except FonteErrore as err:
                 if "HTTP 401" in str(err) or "HTTP 403" in str(err):
                     return {**totali, "esito": "fallita",
@@ -354,14 +366,32 @@ def in_corso() -> bool:
     return _in_corso.locked()
 
 
-def candidati(scheda_id: int) -> dict | None:
-    return _candidati.get(scheda_id)
+def candidati(scheda_id: int, conn=None) -> dict | None:
+    """L'ultima lettura dei candidati della scheda: dalla memoria o, dopo un riavvio, dal database (spec 015)."""
+    dati = _candidati.get(scheda_id)
+    if dati is not None or scheda_id is None:
+        return dati
+    from . import db
+    propria = conn is None
+    c = conn or db.connetti()
+    try:
+        r = c.execute("SELECT verificato_il, candidati FROM candidati_sol WHERE scheda_id = ?", (scheda_id,)).fetchone()
+    except Exception:  # noqa: BLE001 - tabella non ancora creata
+        r = None
+    finally:
+        if propria:
+            c.close()
+    if r is None:
+        return None
+    dati = {"verificato_il": r["verificato_il"], "candidati": json.loads(r["candidati"])}
+    _candidati[scheda_id] = dati
+    return dati
 
 
 def pannello_candidati(conn, scheda_id: int) -> dict | None:
     """Elenco dei candidati letto da SOL (solo in memoria), con le prove e la graduatoria pubblica per confrontarli."""
     from .fonti.sol import url_punteggi
-    dati = candidati(scheda_id)
+    dati = candidati(scheda_id, conn)
     if not dati:
         return None
     s = conn.execute("SELECT * FROM scheda WHERE id = ?", (scheda_id,)).fetchone()
@@ -378,6 +408,7 @@ def pannello_candidati(conn, scheda_id: int) -> dict | None:
 
 
 def dimentica_candidati() -> None:
+    """Svuota la copia in memoria; i candidati salvati restano nel database (spec 015)."""
     _candidati.clear()
 
 
@@ -415,7 +446,7 @@ def elenco_periodo(conn, dal: str, al: str) -> list[dict]:
                           + difformita_scorrimenti(sol_scorr, noti, dal, al),
             "scorrimenti": [{"data": g["data"], "protocolli": sorted(g["protocolli"]), "fonti": sorted(g["fonti"]),
                              **stato_scorrimento(g, sol_scorr)} for g in noti if dal <= (g["data"] or "") <= al],
-            "candidati_disponibili": s["id"] in _candidati,
+            "candidati_disponibili": candidati(s["id"], conn) is not None,
             "rdp": [{k: r[k] for k in ("nome", "cognome", "email")} for r in rdp.get(s["id"], [])],
         })
     return righe
@@ -443,9 +474,9 @@ def _data_it(v) -> str:
 GIALLO_EXCEL = "FFF3C4"
 
 
-def righe_excel_scheda(s) -> list[tuple[list, bool]]:
-    """Righe per candidato di una scheda, dall'ultima verifica in memoria, e se manca il protocollo."""
-    dati = _candidati.get(s["id"])
+def righe_excel_scheda(s, conn=None) -> list[tuple[list, bool]]:
+    """Righe per candidato di una scheda, dall'ultima verifica (memoria o database), e se manca il protocollo."""
+    dati = candidati(s["id"], conn)
     if not dati:
         return []
     extra = json.loads(s["dati_extra"]) if s["dati_extra"] else {}
