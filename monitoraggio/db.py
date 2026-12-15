@@ -6,7 +6,7 @@ import sqlite3
 from . import config
 from .normalizza import AGGIUNTA_TIPOLOGIE, ANCORA_SCORRIMENTI, codice_sede, nota_sottotipo
 
-SCHEMA_VERSION = 39
+SCHEMA_VERSION = 40
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -888,6 +888,8 @@ def inizializza(conn: sqlite3.Connection) -> None:
             _migra_testi_graduatoria(conn)
         if riga["versione"] < 38:
             _riclassifica_scorrimenti(conn)
+        if riga["versione"] < 40:
+            _riclassifica_graduatorie_sol(conn)
         conn.execute("UPDATE schema_version SET versione = ?", (SCHEMA_VERSION,))
 
 
@@ -925,6 +927,18 @@ def _riclassifica_scorrimenti(conn) -> None:
         if cat == "scorrimento":
             conn.execute("UPDATE documento SET categoria = 'scorrimento', sottotipo = ?, sottotipo_ordinale = ?, sottotipo_origine = 'titolo' "
                          "WHERE id = ?", (sotto, ordinale, d["id"]))
+
+
+def _riclassifica_graduatorie_sol(conn) -> None:
+    """Versione 40: su Selezioni Online è graduatoria solo l'allegato nella categoria «Graduatoria» del bando di concorso
+    (call_classification); gli altri allegati con «graduatoria» nel titolo si riclassificano da subito (2026-12-15)."""
+    from .classifica import classifica
+    for d in conn.execute("SELECT id, titolo, tipo_fonte FROM documento WHERE categoria = 'graduatoria' AND tipo_fonte IS NOT NULL "
+                          "AND tipo_fonte NOT LIKE '%:call_classification'").fetchall():
+        cat, sotto, ordinale = classifica(d["titolo"], d["tipo_fonte"])
+        if cat != "graduatoria":
+            conn.execute("UPDATE documento SET categoria = ?, sottotipo = ?, sottotipo_ordinale = ?, sottotipo_origine = ? WHERE id = ?",
+                         (cat, sotto, ordinale, "titolo" if sotto else None, d["id"]))
 
 
 def _migra_profili_senza_livello(conn) -> None:

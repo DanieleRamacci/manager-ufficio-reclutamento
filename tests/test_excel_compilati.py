@@ -307,25 +307,41 @@ def test_contatori_contano_i_rilievi_aperti_del_registro(db):
     assert comunicazioni.conteggi(righe)["difformita"] >= 1
 
 
-def test_graduatoria_da_sol_chi_non_ha_il_protocollo_non_e_in_graduatoria(db):
+def test_graduatoria_da_sol_tutta_la_lista_nel_file(db):
     """Come il 367.517 a novembre 2026: letti da SOL 24 candidati, 7 con il protocollo della graduatoria (quelli dell'atto e del
-    file della segreteria), gli altri senza. Questi non sono entrati in graduatoria: niente anomalia, ma restano nel file."""
+    file della segreteria), gli altri senza. Nel file ci vanno tutti, in ordine di posizione, senza anomalie (2026-12-15)."""
     from monitoraggio import punteggi
     m = _monitoraggio(db)
     sid = db.execute("SELECT id FROM scheda WHERE fonte = 'sol'").fetchone()["id"]
 
-    def c(cognome, pos, prot):
-        return {"cognome": cognome, "nome": "Inventato", "totale_punteggio": 80, "graduatoria": pos, "esito": "V" if prot else None,
+    def c(cognome, pos, prot, esito=None):
+        return {"cognome": cognome, "nome": "Inventato", "totale_punteggio": 80, "graduatoria": pos, "esito": "V" if prot else esito,
                 "numero_protocollo_graduatoria": prot, "data_protocollo_graduatoria": "2026-11-05" if prot else None}
     db.execute("INSERT INTO candidati_sol (scheda_id, verificato_il, candidati) VALUES (?, '2099-01-01T10:00', ?)",
-               (sid, json.dumps([c("Nome", 1, "0470001"), c("Escluso", 2, None), c("Altro", 3, None)])))
+               (sid, json.dumps([c("Nome", 1, "0470001"), c("Escluso", 2, None), c("Rinuncia", 4, None, "R"), c("Altro", 3, None)])))
     punteggi.dimentica_candidati()
     fogli, _, controlli = excel_compilati.graduatorie_del_mese(db, m, set())
     problemi = {x["protocollo"]: x["problemi"] for x in controlli}.get("470001", [])
     assert not any("candidati su Selezioni Online e" in p or "senza protocollo" in p or "ma non nel file" in p for p in problemi), problemi
-    assert len(fogli["Graduatorie pubblicate"]) == 3  # nel file i dati di SOL, tutti i candidati
+    # nel file tutta la lista di SOL in ordine di posizione: chi non ha protocollo né esito con i campi vuoti, i rinunciatari
+    # con «R» (decisione dell'utente del 2026-12-15, che cambia quella del 2026-12-14)
+    assert [str(v[6]).upper() for v, _ in fogli["Graduatorie pubblicate"]] == ["NOME", "ESCLUSO", "ALTRO", "RINUNCIA"]
     # se a nessuno è stato messo il protocollo, la graduatoria su SOL è da valorizzare
     db.execute("UPDATE candidati_sol SET candidati = ?", (json.dumps([c("Nome", 1, None), c("Escluso", 2, None)]),))
     punteggi.dimentica_candidati()
     problemi = {x["protocollo"]: x["problemi"] for x in excel_compilati.graduatorie_del_mese(db, m, set())[2]}.get("470001", [])
     assert any("senza protocollo della graduatoria: da valorizzare" in p for p in problemi), problemi
+    punteggi.dimentica_candidati()  # la copia in memoria non resta ai test successivi
+
+
+def test_graduatoria_dall_estrazione_con_tutta_la_lista(db):
+    """Anche con l'estrazione «Punteggi» caricata, nel file tutta la lista di SOL in ordine di posizione (2026-12-15)."""
+    m = _monitoraggio(db)
+    estrazione_sol.salva(db, m["mese"], "Punteggi.xlsx", estrazione_sol.leggi(_file([
+        _candidato("367.601 FA ISTC", PROFILO, "Nome", "80", "1", protocollo="0470001", data="05/11/2026", esito="V"),
+        _candidato("367.601 FA ISTC", PROFILO, "Rinuncia", "0", "3", protocollo=None, data=None, esito="R"),
+        _candidato("367.601 FA ISTC", PROFILO, "Escluso", "40", "2", protocollo=None, data=None, esito=None)])), "admin")
+    fogli, _, controlli = excel_compilati.graduatorie_del_mese(db, mensile.leggi(db, m["mese"]), set())
+    assert [str(v[6]).upper() for v, _ in fogli["Graduatorie pubblicate"]] == ["NOME", "ESCLUSO", "RINUNCIA"]
+    problemi = {x["protocollo"]: x["problemi"] for x in controlli}.get("470001", [])
+    assert not any("senza protocollo" in p or "candidati su Selezioni Online e" in p for p in problemi), problemi

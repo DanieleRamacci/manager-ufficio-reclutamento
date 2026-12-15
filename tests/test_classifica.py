@@ -67,3 +67,13 @@ def test_allegati_sol(nome, tipo, atteso):
 ])
 def test_pubblicazione_dei_vincitori_e_la_graduatoria(titolo, categoria):
     assert classifica(titolo)[0] == categoria
+
+
+def test_su_sol_la_graduatoria_e_solo_nella_categoria_graduatoria():
+    """Caso 367.536 (2026-12-15): l'atto di approvazione della graduatoria caricato come allegato generico non è la graduatoria."""
+    from monitoraggio.classifica import categoria
+    titolo = "367.536 CTER - approvazione graduatoria e nomina vincitori_signed.pdf"
+    assert categoria(titolo, "D:jconon_attachment:call_generic") != "graduatoria"
+    assert categoria(titolo, "D:jconon_attachment:call_commission") != "graduatoria"
+    assert categoria(titolo, "D:jconon_attachment:call_classification") == "graduatoria"
+    assert categoria(titolo) == "graduatoria"  # URP: niente tipo, vale il titolo

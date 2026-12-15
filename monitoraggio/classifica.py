@@ -91,7 +91,9 @@ def categoria(titolo: str | None, tipo_fonte: str | None = None) -> str:
     for nome, patterns in REGOLE_CATEGORIA:
         # Un documento SOL call_generic con "graduatoria" nel titolo può essere la lista
         # completa privata. La graduatoria pubblica è identificata dal tipo call_classification.
-        if tipo == "call_generic" and nome == "graduatoria":
+        # Su SOL la graduatoria è solo quella allegata nella categoria «Graduatoria» del bando di concorso (call_classification):
+        # un allegato di un altro tipo con «graduatoria» nel titolo non conta (richiesta dell'utente del 2026-12-15, caso 367.536)
+        if tipo and tipo != "call_classification" and nome == "graduatoria":
             continue
         if _corrisponde(testo, patterns):
             return nome

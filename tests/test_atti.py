@@ -254,12 +254,28 @@ def test_sede_non_riconosciuta_non_si_sceglie_a_caso(db):
     assert r["punteggi"] is None
 
 
-def test_graduatoria_sul_padre_vale_per_tutte_le_sedi(db):
+def test_graduatoria_solo_sul_padre_manca_sui_codici(db):
+    """Ogni codice è un bando a sé (richiesta dell'utente del 2026-12-15, caso 367.536): la graduatoria caricata solo sul padre
+    vale per abbinare le sedi, ma su SOL ai codici manca la loro, nella categoria «Graduatoria», e l'export «Punteggi» li salta."""
     r = _sedi(db, {"01 ISMAR VE": 2, "06 STEMS NA": 5}, nel_file=[], doc_padre=True)[0]
-    assert r["fonti"]["sol"]["stato"] == atti.PRESENTE
+    assert r["fonti"]["sol"]["stato"] == atti.MANCANTE and r["fonti"]["sol"]["testo"] == "manca su 2 codici su 2"
     assert r["sede_da_abbinare"] is False
     assert len(_rilievi_candidati(r)) == 2
-    assert "non allegata" not in " ".join(r["note"])
+    assert all(atti.NOTA_SENZA_CATEGORIA_GRADUATORIA in s["note"] for s in r["sedi"])
+    assert r["difforme"]
+
+
+def test_graduatoria_su_ogni_codice_non_manca(db):
+    grad = lambda i: doc(f"g-{i}", "graduatoria", "444208")  # noqa: E731
+    figli = [_figlio("01 ISMAR VE"), _figlio("06 STEMS NA")]
+    for i, f in enumerate(figli):
+        f["documenti"] = [grad(i)]
+    salva(db, "sol", [scheda("sol", "madre", "367.535 CTER - Supporto", "367.535"), *figli])
+    salva(db, "urp", [scheda("urp", "/node/1", "367.535 CTER", "367.535", documenti=[doc("g", "graduatoria", "444208")])])
+    collegamento.collega(db)
+    r = next(r for r in difformita.righe_correnti(db, "2026-05-01", "2026-05-31") if r["atto"] == "graduatoria")
+    assert r["fonti"]["sol"]["stato"] == atti.PRESENTE
+    assert not any(atti.NOTA_SENZA_CATEGORIA_GRADUATORIA in s["note"] for s in r.get("sedi") or [])
 
 
 def test_abbina_solo_se_la_sede_e_una():

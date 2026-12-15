@@ -273,7 +273,7 @@
     if (!f.file) { radice.innerHTML = `<p class="muted">Nessun bando da mostrare.</p>`; return; }
     const c = f.conteggi_conferme || {}, ufficio = !f.puo_confermare && v.tutto && v.punteggi, aperto = f.stato !== "chiuso";
     const testa = f.puo_confermare
-      ? `<div class="avviso" style="margin-top:0"><b>Cosa vi chiediamo.</b> Controllate le righe dei vostri bandi (in azzurro) e per ognuna premete <b>Confermo</b>, oppure <b>Manca qualcosa</b> scrivendo cosa non torna: accanto alla riga compare il vostro nome. Basta la risposta di uno degli RdP del bando.
+      ? `<div class="avviso" style="margin-top:0"><b>Cosa vi chiediamo.</b> Controllate le righe dei vostri bandi (evidenziate; quelle degli altri bandi sono in grigio e non si modificano) e per ognuna premete <b>Confermo</b>, oppure <b>Manca qualcosa</b> scrivendo cosa non torna: accanto alla riga compare il vostro nome. Basta la risposta di uno degli RdP del bando.
          <ul class="small" style="margin:6px 0 0 18px;padding:0"><li><b>Scorrimenti</b>, uno per uno: confermate se è uno <b>scorrimento</b> o un <b>subentro</b>; la <b>sede di assegnazione</b> (colonna STRUTTURA RICHIEDENTE) è letta dal provvedimento su URP: se non è giusta usate <b>Cambia</b>.</li>
          <li><b>Graduatorie</b>, una per graduatoria: confermate protocollo, numero e nomi dei candidati (la colonna «Stato» dice se coincidono con il file della segreteria).</li>
          <li>Se nel file manca del tutto uno scorrimento o una graduatoria di un vostro bando, usate <b>Segnala che manca un atto</b>. Se un dato è sbagliato su Selezioni Online, correggetelo lì: il file si aggiorna e la conferma va rifatta.</li></ul></div>
@@ -281,12 +281,33 @@
          ${aperto ? `<div style="margin-top:8px"><button type="button" id="manca-atto"${f.anteprima ? ' disabled title="Disattivato nell\'anteprima"' : ""}>Segnala che manca un atto…</button></div>` : ""}
          ${f.anteprima ? `<p class="small muted">Anteprima: i pulsanti si vedono come li vede il referente, ma non registrano nulla.</p>` : ""}`
       : `<p class="muted small" style="margin-top:0">${ufficio ? `Conferme dei referenti: ${c.confermate ?? 0} righe su ${c.righe ?? 0}.` : "Righe dei file del monitoraggio; i dati personali si vedono solo sui tuoi bandi."}</p>`;
+    // il riepilogo del referente: per ogni foglio quante righe sono sue sul totale e quante deve ancora confermare (richiesta del 2026-12-14)
+    const ROMANI = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+    const nomeFoglio = (n) => n.replace(/\s(\d{1,2})$/, (t, d) => ROMANI[Number(d)] ? ` livello ${ROMANI[Number(d)]}` : t);
+    const mieiFogli = f.puo_confermare ? [["scorrimenti", "Scorrimenti", "scorriment", "o", "i"], ["graduatorie", "Graduatorie", "graduatori", "a", "e"]].flatMap(([k, t, rad, s1, sn]) =>
+      ((f.file[k] || {}).fogli || []).map(fg => {
+        const righe = (fg.meta || []).filter(x => x && x.prima && (x.n_anomalie === undefined || x.righe_blocco !== undefined));
+        const mie = righe.filter(x => x.puo);
+        return { k, t, foglio: fg.nome, unita: (n) => `${rad}${n === 1 ? s1 : sn}`, totale: righe.length, mie: mie.length,
+                 confermate: mie.filter(x => x.conferma && x.conferma.esito === "confermata").length,
+                 segnalate: mie.filter(x => x.conferma && x.conferma.esito === "manca").length, daFare: mie.filter(x => !x.conferma).length };
+      }).filter(x => x.mie)) : [];
+    const ilMioRiepilogo = f.puo_confermare ? `<div class="card" style="padding:10px 12px;margin:8px 0"><b>Il tuo riepilogo</b>${mieiFogli.length
+      ? `<table class="small" style="margin-top:6px"><thead><tr><th>File</th><th>Foglio</th><th>Tuoi</th><th>Confermati</th><th>Manca qualcosa</th><th>Da confermare</th><th></th></tr></thead><tbody>${mieiFogli.map((x, i) =>
+        `<tr><td>${x.t}</td><td><b>${esc(nomeFoglio(x.foglio))}</b></td><td><b>${x.mie}</b> ${x.unita(x.mie)} su ${x.totale} totali</td><td>${x.confermate}</td><td>${x.segnalate || ""}</td>
+         <td>${x.daFare ? `<span class="numero-ko">${x.daFare}</span>` : `<span class="pillola p-ok">✓ fatto</span>`}</td><td><button type="button" class="piccolo" data-vai="${i}">Vai al foglio</button></td></tr>`).join("")}</tbody></table>`
+      : `<p class="small muted" style="margin:4px 0 0">Nei file di questo mese non ci sono righe dei tuoi bandi da confermare.</p>`}</div>` : "";
     const mancanti = (f.mancanti || []).length ? `<div class="card" style="padding:8px 12px;margin:8px 0"><b class="small">Atti che mancano nel file (segnalati)</b><ul class="small" style="margin:4px 0 0 18px;padding:0">${f.mancanti.map(x =>
       `<li>${esc(x.codice || x.numero_bando)} · ${x.file === "scorrimenti" ? "scorrimento" : "graduatoria"} · ${esc(x.nome)} il ${esc(ora(x.quando))}: ${esc(x.nota || "")}${(x.mia || f.puo_confermare) && aperto ? ` <button type="button" class="piccolo" data-annulla-manca="${x.id}"${f.anteprima ? " disabled" : ""}${x.mia ? "" : ` title="Resterà scritto che l'hai annullata tu"`}>${x.mia ? "Annulla" : "Annulla la sua segnalazione"}</button>` : ""}</li>`).join("")}</ul></div>` : "";
-    radice.innerHTML = `<h2>File da inviare ${f.stato === "chiuso" ? `<span class="pillola p-na">monitoraggio chiuso</span>` : ""}</h2>${testa}${mancanti}
+    radice.innerHTML = `<h2>File da inviare ${f.stato === "chiuso" ? `<span class="pillola p-na">monitoraggio chiuso</span>` : ""}</h2>${testa}${ilMioRiepilogo}${mancanti}
       <div class="schede" role="tablist" style="margin:8px 0">${[["scorrimenti", "Scorrimenti"], ["graduatorie", "Graduatorie e bandi"]].map(([k, t]) =>
         `<button type="button" role="tab" data-file="${k}" aria-selected="${fileScelto === k}">${t}</button>`).join("")}</div><div id="vista-file"></div>`;
     radice.querySelectorAll("[data-file]").forEach(b => b.onclick = () => { fileScelto = b.dataset.file; fileDaInviare(); });
+    radice.querySelectorAll("[data-vai]").forEach(b => b.onclick = () => {
+      const x = mieiFogli[Number(b.dataset.vai)];
+      fileScelto = x.k; memoriaFile[x.k].foglioScelto = x.foglio;
+      fileDaInviare().then(() => $("vista-file")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    });
     const invia = async (url, corpo) => {
       const sopra = window.scrollY;
       try { await chiama(url, json("POST", { file: fileScelto, ...corpo })); toast("Fatto"); await fileDaInviare(); window.scrollTo(0, sopra); }

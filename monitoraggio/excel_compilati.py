@@ -652,30 +652,31 @@ def graduatorie_del_mese(conn, m: dict, mobilita_numeri: set[str]) -> tuple[dict
         da_verifica, letti_il = _candidati_verifica(conn, r, s, prot)
         usa_estrazione = bool(candidati) and (not da_verifica or caricata_il >= letti_il)
         if usa_estrazione:
+            # Nel file tutta la lista di Selezioni Online dei codici della graduatoria, in ordine di posizione: chi non ha il
+            # protocollo o l'esito con i campi vuoti, i rinunciatari con «R» (decisione dell'utente del 2026-12-15, caso 367.517:
+            # 24 su SOL, tutti nel file; cambia quella del 2026-12-14). Con l'atto e la segreteria si confronta solo chi ha il
+            # protocollo della graduatoria: gli altri non sono un'anomalia.
             codici = {c["codice_bando"] for c in candidati}
-            esclusi = [v for v in estratte if not v["protocollo_graduatoria"] and v["codice_bando"] in codici]  # non entrati in graduatoria
-            candidati = _per_bando(candidati)
-            # chi non è entrato in graduatoria va in fondo al blocco del suo bando
-            ordinati = [v for c in dict.fromkeys(x["codice_bando"] for x in candidati)
-                        for v in [*(x for x in candidati if x["codice_bando"] == c), *sorted((x for x in esclusi if x["codice_bando"] == c), key=_ordine_graduatoria)]]
             in_graduatoria = [{"nominativo": c["nominativo"], "posizione": c["posizione"], "punteggio": c["punteggio"],
-                               "protocollo": c["protocollo_graduatoria"], "data": c["data_graduatoria"]} for c in candidati]
+                               "protocollo": c["protocollo_graduatoria"], "data": c["data_graduatoria"]} for c in _per_bando(candidati)]
+            ordinati = _per_bando([*candidati, *(v for v in estratte if not v["protocollo_graduatoria"] and v["codice_bando"] in codici)])
             righe_file = [[v["colonne"].get(h) for h in punteggi.INTESTAZIONI_EXCEL] for v in ordinati]
         elif da_verifica:
             i = {h: punteggi.INTESTAZIONI_EXCEL.index(h) for h in ("Cognome", "Nome", "Graduatoria", "Totale Punteggi",
                                                                   "Numero Protocollo Graduatoria", "Data Protocollo Graduatoria")}
-            in_graduatoria = [{"nominativo": f"{v[i['Cognome']] or ''} {v[i['Nome']] or ''}".strip(), "posizione": v[i["Graduatoria"]],
-                               "punteggio": v[i["Totale Punteggi"]], "protocollo": norm_protocollo(str(v[i["Numero Protocollo Graduatoria"]] or "")),
-                               "data": data_iso_it(v[i["Data Protocollo Graduatoria"]])}
-                              for v in da_verifica if v[i["Graduatoria"]] not in (None, "")]
-            # Come per l'estrazione: in graduatoria chi ha il protocollo della graduatoria; chi non lo ha non è entrato in
-            # graduatoria (resta nel file, in fondo), salvo che sia nel file della segreteria (allora il protocollo va valorizzato
-            # su SOL) o che nessuno lo abbia (graduatoria ancora da valorizzare su SOL). Caso 367.517 del 2026-12-14: 24 su SOL, 7 nell'atto.
+            coppie = [(v, {"nominativo": f"{v[i['Cognome']] or ''} {v[i['Nome']] or ''}".strip(), "posizione": v[i["Graduatoria"]],
+                           "punteggio": v[i["Totale Punteggi"]], "protocollo": norm_protocollo(str(v[i["Numero Protocollo Graduatoria"]] or "")),
+                           "data": data_iso_it(v[i["Data Protocollo Graduatoria"]])})
+                      for v in da_verifica]
+            # Nel file tutta la lista di SOL, in ordine di posizione (decisione dell'utente del 2026-12-15, come per l'estrazione).
+            # Con l'atto e la segreteria si confronta chi ha il protocollo della graduatoria e, con l'avviso «da valorizzare», chi
+            # è nel file della segreteria ma su SOL non lo ha; se nessuno lo ha ancora, tutti quelli con la posizione (la
+            # graduatoria su SOL va completata).
+            in_graduatoria = [c for _, c in coppie if c["posizione"] not in (None, "")]
             if any(c["protocollo"] for c in in_graduatoria):
                 nella_segreteria = {verifica_file.nome_chiave(p["nominativo"]) for p in seg}
-                in_graduatoria = [c for c in in_graduatoria
-                                  if c["protocollo"] or verifica_file.nome_chiave(c["nominativo"]) in nella_segreteria]
-            righe_file = da_verifica
+                in_graduatoria = [c for c in in_graduatoria if c["protocollo"] or verifica_file.nome_chiave(c["nominativo"]) in nella_segreteria]
+            righe_file = [v for v, _ in sorted(coppie, key=lambda x: _ordine_graduatoria(x[1]))]
         else:
             nota.append(f"{_graduatoria_fuori_estrazione(conn, m, estratte, r, prot)}; candidati non disponibili: collegarsi a "
                         "Selezioni Online ed eseguire la verifica dei punteggi")

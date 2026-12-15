@@ -84,6 +84,10 @@ CATEGORIE_ATTI = ("graduatoria", "scorrimento", "rettifica", "deserto", "revocat
 ESITI = ("graduatoria", "scorrimento", "deserto", "revocato")  # un bando con uno di questi atti ha un esito
 MESI_SENZA_ESITO = 12
 MESI_ATTIVITA_RECENTE = 6  # un documento pubblicato negli ultimi 6 mesi: la procedura è in corso, non ferma
+NOTA_SENZA_CATEGORIA_GRADUATORIA = ("su Selezioni Online manca la graduatoria allegata nella categoria «Graduatoria» del bando di "
+                                    "concorso per questo codice (non basta quella del bando padre né un allegato generico): senza, "
+                                    "il codice non ha la data della graduatoria e non esce nell'export «Punteggi»")
+
 # candidati convocati alle prove: passati questi giorni dall'avviso di convocazione ci si aspettano i punteggi su SOL
 GIORNI_DOPO_CONVOCAZIONE = 45
 TIPO_SOL_CONVOCAZIONE = "D:jconon_attachment:call_convocazioni_candidati"
@@ -565,6 +569,11 @@ def elenco_atti(conn, dal: str | None = None, al: str | None = None, con_senza_e
     # schede SOL con la data della graduatoria ma nessun documento di graduatoria tra gli allegati pubblici
     con_graduatoria = {r[0] for r in conn.execute(
         "SELECT DISTINCT scheda_id FROM documento WHERE presente = 1 AND categoria = 'graduatoria'")}
+    # schede SOL con la graduatoria allegata nella categoria «Graduatoria» del bando di concorso: ogni codice di un bando con più
+    # codici deve avere la sua, quella del padre non vale per i codici (richiesta dell'utente del 2026-12-15, caso 367.536)
+    con_categoria_graduatoria = {r[0] for r in conn.execute(
+        "SELECT DISTINCT d.scheda_id FROM documento d JOIN scheda s ON s.id = d.scheda_id "
+        "WHERE s.fonte = 'sol' AND d.presente = 1 AND d.categoria = 'graduatoria'")}  # su SOL solo call_classification (classifica.py)
     senza_documento = defaultdict(list)
     for s in conn.execute(
             "SELECT * FROM scheda WHERE fonte = 'sol' AND presente = 1 AND bando_id IS NOT NULL "
@@ -759,6 +768,21 @@ def elenco_atti(conn, dal: str | None = None, al: str | None = None, con_senza_e
                               "punteggi": punteggi_riga(x) if seguito else None, "note": difformita_sol(r, x) if seguito else [],
                               "rdp": persone(rdp_scheda.get(x["id"], []))}
                              for x in sorted(info["figli"], key=lambda x: x["codice_originale"] or "")]
+            if info and r["atto"] == "graduatoria":
+                # ogni codice come un bando a sé: senza la sua graduatoria nella categoria «Graduatoria» su SOL manca, anche se
+                # è caricata sul padre o come allegato generico (2026-12-15); senza, il codice non esce nell'export «Punteggi»
+                mancano = {x["id"] for x in info["figli"] if x["id"] not in con_categoria_graduatoria}
+                if mancano:
+                    nota = NOTA_SENZA_CATEGORIA_GRADUATORIA
+                    for x in r.get("sedi") or []:
+                        if x["scheda_id"] in mancano:
+                            x["note"] = [*x["note"], nota]
+                    if not r.get("sedi"):
+                        r["note"].append(nota)
+                    n = len(mancano)
+                    r["fonti"]["sol"] = {**r["fonti"]["sol"], "stato": MANCANTE,
+                                         "testo": "manca" if n == len(info["figli"]) and n == 1 else
+                                         f"manca su {n} codic{'e' if n == 1 else 'i'} su {len(info['figli'])}"}
             # celle senza documento: link alla pagina della fonte, per verificare se l'atto manca davvero
             if not r["fonti"]["sol"].get("url"):
                 principale = info["padre"] if info else schede.get(r["bando_id"], {}).get("sol")

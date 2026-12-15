@@ -406,6 +406,10 @@ window.App = (() => {
     let scelto = fogli.find(f => f.nome === mem.foglioScelto) ? mem.foglioScelto : fogli.find(f => f.nome === radice.dataset.foglio) ? radice.dataset.foglio : fogli[0].nome;
     // il referente vede tutte le righe: le sue in evidenza, quelle degli altri bandi in grigio (richiesta del 2026-12-14)
     const filtri = mem._filtri || (mem._filtri = { daConfermare: false, miei: false, rdp: "" });
+    if (opzioni.referente && !mem.foglioScelto) {  // si apre il primo foglio dove il referente ha qualcosa da fare
+      const primo = fogli.find(f => (f.meta || []).some(x => x && x.prima && x.puo && !x.conferma)) || fogli.find(f => (f.meta || []).some(x => x && x.mia));
+      if (primo) scelto = primo.nome;
+    }
     // nelle schede il livello in numeri romani, perché non si confonda con i conteggi: «PT 2 (2)» → «PT II»
     const ROMANI = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
     const nomeScheda = (n) => n.replace(/\s(\d{1,2})$/, (t, d) => ROMANI[Number(d)] ? ` ${ROMANI[Number(d)]}` : t);
@@ -457,17 +461,40 @@ window.App = (() => {
         const chiaviOk = new Set(meta.filter(x => x && x.prima && passa(x)).map(x => x.chiave));
         if (filtri.daConfermare || filtri.miei || filtri.rdp) righe = righe.filter(([, x]) => x && chiaviOk.has(x.chiave));
       }
+      // referente: in cima le sue righe (prima quelle da confermare), poi gli altri bandi in sola lettura (richiesta del 2026-12-14).
+      // Si spostano interi i gruppi: la graduatoria con tutte le sue righe, il bando degli scorrimenti con la riga del totale.
+      let separa = -1;
+      if (opzioni.referente && conConferme) {
+        const gruppi = [];
+        righe.forEach(([r, x]) => {
+          const k = x ? (x.codice || x.chiave) : null;
+          const ultimo = gruppi[gruppi.length - 1];
+          if (ultimo && (k === null || k === ultimo.k)) ultimo.righe.push([r, x]);
+          else gruppi.push({ k, righe: [[r, x]] });
+        });
+        const rango = (g) => {
+          const m = g.righe.map(([, x]) => x).filter(x => x && x.prima);
+          return !m.some(x => x.mia) ? 2 : m.some(x => x.puo && !x.conferma) ? 0 : 1;
+        };
+        const ordinati = gruppi.map((g, i) => ({ ...g, r: rango(g), i })).sort((a, b) => a.r - b.r || a.i - b.i);
+        righe = ordinati.flatMap(g => g.righe);
+        const nMiei = ordinati.filter(g => g.r < 2).reduce((n, g) => n + g.righe.length, 0);
+        if (nMiei && nMiei < righe.length) separa = nMiei;
+      }
       radice.innerHTML = `<div class="schede" role="tablist" style="margin-bottom:8px">${fogli.map(x => `<button type="button" role="tab" data-foglio-${chiave}="${esc(x.nome)}" aria-selected="${x.nome === scelto}"${opzioni.conferme && daFare(x) ? ' class="scheda-da-fare"' : ""}>${esc(nomeScheda(x.nome))}${x.nome === "Riepilogo" ? ""
         : ` <span class="muted small" title="Righe nel foglio">${x.persone ?? x.righe.length}</span>`}${opzioni.conferme && daFare(x) ? ` <span class="numero-ko" title="${opzioni.referente ? "Righe dei tuoi bandi ancora da confermare" : "Righe ancora da confermare dagli RdP"}">${daFare(x)}</span>` : ""}</button>`).join("")}</div>
         ${conConferme ? `<div class="riga" style="margin-bottom:8px;align-items:center"><label class="spunta"><input type="checkbox" data-filtro="daConfermare"${filtri.daConfermare ? " checked" : ""}> ${soloStato ? "solo con anomalie" : "solo da confermare"}</label>
           ${opzioni.referente ? `<label class="spunta"><input type="checkbox" data-filtro="miei"${filtri.miei ? " checked" : ""}> solo i miei bandi</label>` : `<select data-filtro-rdp aria-label="RdP"><option value="">Tutti gli RdP</option>${rdpTutti.map(n => `<option${n === filtri.rdp ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>`}</div>` : ""}
-        ${righe.length ? `<div class="scroll" style="max-height:620px"><table class="vista-excel"><thead><tr>${conConferme ? `<th>${soloStato ? "Stato" : meta.some(x => x && x.n_anomalie !== undefined) ? "Stato e conferma" : "Conferma"}</th>` : ""}${f.intestazioni.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${righe.map(([r, x]) => {
+        ${opzioni.referente && conConferme && !righe.some(([, x]) => x && x.mia) && righe.length ? `<p class="small muted" style="margin:0 0 6px">In questo foglio non ci sono righe dei tuoi bandi: sono tutte in sola lettura.</p>` : ""}
+        ${righe.length ? `<div class="scroll" style="max-height:620px"><table class="vista-excel"><thead><tr>${conConferme ? `<th>${soloStato ? "Stato" : meta.some(x => x && x.n_anomalie !== undefined) ? "Stato e conferma" : "Conferma"}</th>` : ""}${f.intestazioni.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${righe.map(([r, x], n) => {
           const totale = /^TOTALE/i.test(String(r[0] ?? "")) || /^Totale$/i.test(String(r[0] ?? ""));
           // referente: le sue righe da confermare in evidenza, le altre sue in azzurro, quelle degli altri bandi in grigio
           const stile = totale ? ' style="font-weight:600;background:#f3f4f6"' : !opzioni.referente || !x ? ""
             : x.mia ? (x.puo && !x.conferma && x.prima !== false ? ' style="background:#fff4e5;box-shadow:inset 3px 0 0 #d6453a"' : ' style="background:#eef6ff"')
             : ' style="color:#8a9099;background:#fafafa" title="Non è un tuo bando: non puoi modificarlo"';
-          return `<tr${stile}>${conConferme ? cellaConferma(x) : ""}${r.map((v, j) => j === iSede && x && x.puo && opzioni.puoConfermare
+          const titolo = opzioni.referente && conConferme && n === 0 && separa !== 0 && x && x.mia ? `<tr><td colspan="${f.intestazioni.length + 1}" style="background:#fff;font-weight:600;padding-top:6px">I tuoi bandi</td></tr>` : "";
+          const sopra = n === separa ? `<tr><td colspan="${f.intestazioni.length + 1}" style="background:#fff;font-weight:600;color:#6b7280;padding-top:10px;border-top:2px solid #d0d5dd">Altri bandi — solo lettura</td></tr>` : "";
+          return `${titolo}${sopra}<tr${stile}>${conConferme ? cellaConferma(x) : ""}${r.map((v, j) => j === iSede && x && x.puo && opzioni.puoConfermare
             ? `<td>${cella(v) || `<span class="muted small">sede non trovata nel provvedimento</span>`} <button type="button" class="piccolo" data-sede="${esc(x.chiave)}"${off}>Cambia</button></td>`
             : `<td>${cella(v)}</td>`).join("")}</tr>`;
         }).join("")}</tbody></table></div>` : `<p class="muted small">${f.righe.length ? "Nessuna riga con questi filtri." : "Foglio vuoto: nel mese non ci sono righe per questo foglio."}</p>`}`;
