@@ -23,6 +23,8 @@ if (!document.querySelector('script[src="/pwa.js"]')) { const s = document.creat
     .mm-pallino.spento { background: #e9a23b; }
     .mm-destra u, .mm-destra a { text-decoration: underline; }
     .sola-lettura .solo-admin { display: none !important; }
+    .senza-candidati .con-candidati { display: none !important; }
+    :root:not(.senza-candidati) .senza-candidati-visibile { display: none !important; }
     :root:not(.sola-lettura) .solo-lettura-visibile { display: none !important; }`;
 
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -110,6 +112,7 @@ if (!document.querySelector('script[src="/pwa.js"]')) { const s = document.creat
       if (!r.ok) return;
       const info = await r.json();
       if (info.ruolo === "lettura") document.documentElement.classList.add("sola-lettura");
+      if (info.ruolo === "supporto") document.documentElement.classList.add("senza-candidati");  // file con i dati dei candidati: il server li rifiuta
       disegna(info);
       if (info.vista_come) {
         const barra = document.createElement("div");

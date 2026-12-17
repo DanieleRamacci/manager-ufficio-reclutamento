@@ -363,7 +363,7 @@ def crea_blueprint(protezione=lambda f: f, utente_corrente=lambda: None,
             conn.close()
         if not dati:
             return jsonify({"error": "Elenco non disponibile: rifai la verifica dei punteggi con Selezioni Online collegato"}), 404
-        risposta = jsonify(dati)
+        risposta = jsonify(dati if ruolo_corrente() != "supporto" else punteggi.solo_protocolli(dati))
         risposta.headers["Cache-Control"] = "no-store"  # dati personali: niente cache del browser
         return risposta
 

@@ -161,3 +161,51 @@ def test_supporto_monitoraggio_lavora_come_amministratore_senza_impostazioni(amb
     assert sup.get(f"/api/segreteria/anomalie?mese={mese}").get_json()["anomalie"][0]["stato"] == "risolta"
     admin.post("/api/utenti", json={"username": "dino.dirigente", "ruolo": "dirigente"})
     assert ambiente("dino.dirigente").get("/api/segreteria/anomalie").status_code == 403
+
+
+def test_supporto_monitoraggio_dei_candidati_vede_solo_protocolli_e_date(ambiente, db, monkeypatch):  # noqa: F811
+    """Richiesta dell'utente del 2026-12-17: il supporto verifica se protocolli e date di graduatoria e scorrimento ci sono, ma non
+    vede i dati dei candidati: né nel pannello, né nelle tabelle dei file, né scaricando i file che li contengono."""
+    import json
+    from monitoraggio import consulta, punteggi
+    admin, mese, _ = _mese_con_rdp(ambiente, db)
+    _carica_estrazione(admin, mese, [_candidato("367.479 CTER", "Collaboratore tecnico enti di ricerca VI livello", "Segretissimo", "80", "1",
+                                                protocollo="0001001", data="12/04/2026")])
+    admin.post("/api/utenti", json={"username": "paolo.supporto", "ruolo": "supporto"})
+    sup = ambiente("paolo.supporto")
+    sid = db.execute("SELECT id FROM scheda WHERE fonte = 'sol'").fetchone()["id"]
+    persona = {"cognome": "Segretissimo", "nome": "Ugo", "codice_fiscale": "SGRGUO80A01H501X", "email": "ugo@privata.it", "email_pec": "ugo@pec.it",
+               "username": "ugo.segretissimo", "data_nascita": "1980-01-01", "totale_punteggio": 87.5, "graduatoria": 2, "note": "nota privata",
+               "prove": {"1": {"punteggio": 33.25}}, "esito": "S", "numero_protocollo_graduatoria": "0001001", "data_protocollo_graduatoria": "2026-04-12",
+               "numero_protocollo_assunzione_idoneo": "0002002", "data_protocollo_assunzione_idoneo": "2026-04-20"}
+    db.execute("INSERT OR REPLACE INTO candidati_sol (scheda_id, verificato_il, candidati) VALUES (?, '2026-12-01T10:00', ?)", (sid, json.dumps([persona])))
+    db.commit()
+    punteggi.dimentica_candidati()
+    url = f"/api/punteggi/candidati/{sid}"
+    assert admin.get(url).get_json()["candidati"][0]["cognome"] == "Segretissimo"  # l'amministratore vede tutto come prima
+    r = sup.get(url)
+    d = r.get_json()
+    assert r.status_code == 200 and d["solo_protocolli"] is True
+    assert d["candidati"] == [{k: persona[k] for k in punteggi.CAMPI_PROTOCOLLI}]
+    segreti = ("Segretissimo", "Ugo", "SGRGUO80A01H501X", "privata", "pec.it", "1980", "87.5", "33.25")
+    assert not any(x in r.get_data(as_text=True) for x in segreti)
+    # le tabelle dei file: restano esito, protocollo e data
+    fogli = lambda c: next(f for f in c.get(f"/api/monitoraggi/{mese}/file-compilati").get_json()["file"]["graduatorie"]["fogli"] if f["nome"] == "Graduatorie pubblicate")  # noqa: E731
+    cella = lambda f, h: f["righe"][0][f["intestazioni"].index(h)]  # noqa: E731
+    f = fogli(sup)
+    assert all(cella(f, h) == "•••" for h in ("Cognome", "Totale Punteggi", "Graduatoria"))
+    assert cella(f, "Numero Protocollo Graduatoria") and cella(f, "Data Protocollo Graduatoria")
+    assert cella(fogli(admin), "Cognome").upper() == "SEGRETISSIMO"
+    # i file con i dati dei candidati non si scaricano; gli altri sì
+    for percorso in (f"/api/monitoraggi/{mese}/excel/graduatorie-compilato", f"/api/monitoraggi/{mese}/excel/graduatorie-con-dati",
+                     f"/api/monitoraggi/{mese}/file-mese/graduatorie", f"/api/monitoraggi/{mese}/file-mese/graduatorie/anteprima", "/api/punteggi/excel?mese=2026-04"):
+        assert sup.get(percorso).status_code == 403, percorso
+        assert admin.get(percorso).status_code == 200, percorso
+    assert sup.get(f"/api/monitoraggi/{mese}/excel/scorrimenti-compilato").status_code == 200
+    # la consultazione, con l'accesso a Selezioni Online
+    v = consulta.Visitatore("paolo.supporto", tutto=True, candidati=True, solo_protocolli=True)
+    monkeypatch.setattr(consulta, "visitatore_sito", lambda _: v)
+    r = sup.get(f"/api/consulta/candidati/{sid}")
+    assert r.status_code == 200 and not any(x in r.get_data(as_text=True) for x in segreti)
+    assert "Segretissimo" not in json.dumps(sup.get(f"/api/consulta/monitoraggi/{mese}/file").get_json()["file"]["graduatorie"])
+    punteggi.dimentica_candidati()

@@ -4,6 +4,7 @@ Le persone in UTENTI_AMMESSI sono sempre amministratori e non si possono toglier
 nessuno resta chiuso fuori. Il ruolo si legge a ogni richiesta: togliere qualcuno ha effetto subito.
 """
 import os
+import re
 from datetime import datetime, timezone
 from functools import wraps
 from urllib.parse import quote
@@ -15,11 +16,14 @@ from . import config, db, posta
 AMMINISTRATORE, SUPPORTO, DIRIGENTE, SEGRETERIA, LETTURA = "amministratore", "supporto", "dirigente", "segreteria", "lettura"
 RUOLI = (AMMINISTRATORE, SUPPORTO, DIRIGENTE, SEGRETERIA, LETTURA)
 # Supporto monitoraggio (richiesta dell'utente del 2026-12-14): lavora al fianco della segreteria e fa quello che fa
-# l'amministratore sui monitoraggi (vede tutto, punteggi compresi; apre e modifica i monitoraggi; invia le comunicazioni
+# l'amministratore sui monitoraggi (vede tutto, tranne i dati dei candidati; apre e modifica i monitoraggi; invia le comunicazioni
 # con il proprio nome come mittente; segnala anomalie alla segreteria). Non gestisce utenti né impostazioni.
 OPERATORI = (AMMINISTRATORE, SUPPORTO)
 RISERVATI_AMMINISTRATORE = ("/monitoraggio/impostazioni", "/monitoraggio/utenti", "/api/impostazioni/", "/api/utenti", "/api/coordinatori",
                             "/api/profili-coordinati/", "/api/run")
+# Il supporto controlla solo se protocolli e date di graduatorie e scorrimenti ci sono: niente dati dei candidati, quindi
+# nemmeno i file e le anteprime che li contengono (richiesta dell'utente del 2026-12-17)
+FILE_CON_CANDIDATI = re.compile(r"/api/punteggi/excel|/api/monitoraggi/[^/]+/(?:excel/graduatorie-(?:con-dati|compilato)|file-mese/graduatorie(?:/anteprima)?)")
 PAGINA_CONSULTAZIONE = "/monitoraggio/consulta/stato"
 # chi non è amministratore vede solo la consultazione (decisione dell'utente del 2026-11-11)
 PERCORSI_CONSULTAZIONE = ("/monitoraggio/consulta/", "/api/consulta/", "/api/menu", "/monitoraggio/menu.js", "/monitoraggio/app.css",
@@ -238,6 +242,11 @@ def referente_attivo(emails: set[str]) -> bool:
         conn.close()
 
 
+def vede_candidati() -> bool:
+    """Nomi, dati personali e punteggi dei candidati: il supporto monitoraggio vede solo esito, protocolli e date."""
+    return ruolo_corrente() != SUPPORTO
+
+
 def riservato_amministratore(percorso: str) -> bool:
     return any(percorso.startswith(p) for p in RISERVATI_AMMINISTRATORE)
 
@@ -279,6 +288,8 @@ def protezioni(base, uscita=None):
                 return _rifiuta("Non risulti responsabile del procedimento (RdP) di nessun bando: l'accesso non è consentito.")
             if attuale == SUPPORTO and riservato_amministratore(request.path):
                 return _rifiuta("Questa parte è riservata agli amministratori.")
+            if attuale == SUPPORTO and FILE_CON_CANDIDATI.fullmatch(request.path.rstrip("/")):
+                return _rifiuta("Il file contiene i dati dei candidati: non è disponibile per il supporto monitoraggio.")
             if attuale not in OPERATORI and not _consentito(request.path, attuale):
                 if request.method == "GET" and not request.path.startswith("/api/"):
                     return redirect(_pagina_consultazione_per(request.path))

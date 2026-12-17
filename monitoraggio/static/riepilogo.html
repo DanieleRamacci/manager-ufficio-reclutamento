@@ -186,7 +186,7 @@
     <div class="muted" style="margin-bottom:8px">Le difformità delle verifiche punteggi sono unite alla graduatoria corrispondente. Apri la sottotabella da ogni graduatoria per vedere il dettaglio dei candidati e dei punteggi.</div>
     <div class="filtri">
       <button class="primario solo-admin" type="button" id="punteggi-verifica">Verifica punteggi SOL</button>
-      <button type="button" id="punteggi-excel" title="Scarica il riepilogo dei punteggi del mese selezionato">Scarica Excel punteggi</button>
+      <button type="button" class="con-candidati" id="punteggi-excel" title="Scarica il riepilogo dei punteggi del mese selezionato">Scarica Excel punteggi</button>
       <span class="muted" id="conteggio-punteggi"></span>
       <span class="muted" id="punteggi-stato" aria-live="polite"></span>
     </div>
@@ -814,6 +814,7 @@ async function apriCandidati(schedaId, tr, opzioni = {}) {
   let corpo;
   try { ({ corpo } = await json(`/api/punteggi/candidati/${schedaId}`)); }
   catch (e) { riga.firstElementChild.innerHTML = `<span class="chip err">${esc(e.message)}</span>`; return; }
+  if (corpo.solo_protocolli) { riga.firstElementChild.innerHTML = `<div class="candidati">${App.pannelloCandidati(corpo)}</div>`; return; }  // supporto monitoraggio
   const prove = corpo.prove || [];
   const ordinati = [...corpo.candidati].sort((x, y) => (x.graduatoria ?? 9999) - (y.graduatoria ?? 9999));
   const protDoc = normProt(r.protocollo), dataDoc = (r.data || "").slice(0, 10);

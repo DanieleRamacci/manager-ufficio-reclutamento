@@ -56,6 +56,7 @@ def assicura_colonne(conn) -> None:
             conn.execute(f"ALTER TABLE conferma_riga ADD COLUMN {nome} {tipo}")
 FILE = ("scorrimenti", "graduatorie")
 PERSONALI = {"NOMINATIVI SCORRIMENTI", "Username", "Cognome", "Nome", "Data di nascita", "Codice Fiscale", "Email", "Email PEC"}
+PUNTEGGI_CANDIDATO = {"Totale Punteggi", "Graduatoria", "Note"}  # con i personali, nascosti al supporto monitoraggio (2026-12-17)
 FOGLI_BANDI = ("Bandi pubblicati", "Mobilità pubblicate")
 ORIGINI_SEDE = ("pdf", "lista", "mano")
 _cache: dict = {}
@@ -408,6 +409,19 @@ def annulla(conn, m: dict, emails: set[str], dati: dict, utente: str | None = No
     if c["sede_origine"] in ("lista", "mano"):
         svuota_cache(m["mese"])
     return True
+
+
+def nascondi_candidati(dati: dict) -> dict:
+    """La vista dei file per il supporto monitoraggio: nelle graduatorie restano esito, protocolli e date (2026-12-17)."""
+    for foglio in dati["file"]["graduatorie"]["fogli"]:
+        nascoste = [j for j, h in enumerate(foglio["intestazioni"]) if h in PERSONALI | PUNTEGGI_CANDIDATO]
+        if foglio["nome"] in FOGLI_BANDI or "Cognome" not in foglio["intestazioni"]:
+            continue
+        for riga in foglio["righe"]:
+            for j in nascoste:
+                if riga[j] not in (None, ""):
+                    riga[j] = "•••"
+    return dati
 
 
 def leggi_mese(conn, mese: str) -> dict | None:

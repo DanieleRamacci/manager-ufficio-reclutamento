@@ -146,7 +146,34 @@ window.App = (() => {
       catch (err) { cella.innerHTML = `<span class="etichetta">${esc(err.message)}</span>`; }
     });
   }
+  // Supporto monitoraggio (richiesta del 2026-12-17): di ogni candidato solo esito, protocolli e date; gli altri dati il server non li manda.
+  function pannelloProtocolli(d) {
+    const lista = d.candidati || [], pubblica = d.graduatoria_pubblica || {};
+    const norm = (v) => String(v || "").trim().replace(/^0+/, "");
+    const giorno = (v) => !v ? "" : String(/T.*(Z|[+-]\d\d:?\d\d)$/.test(v) ? new Date(v).toLocaleDateString("sv-SE", { timeZone: "Europe/Rome" }) : v).slice(0, 10);
+    const noti = new Map();
+    (d.scorrimenti_noti || []).forEach(g => g.protocolli.forEach(p => noti.set(norm(p), g.data)));
+    const cella = (testo, atteso, diverso, titolo) => !testo ? `<td class="${atteso ? "f mancante f-mancante" : ""}">${atteso ? "mancante" : "–"}</td>`
+      : `<td class="${diverso ? "f mancante f-mancante" : ""}"${diverso ? ` title="${esc(titolo)}"` : ""}>${esc(testo)}</td>`;
+    let senzaG = 0, senzaS = 0;
+    const righe = lista.map(c => {
+      const e = (c.esito || "").trim().toUpperCase(), graduato = ["V", "I", "S"].includes(e), s = e === "S";
+      const pg = norm(c.numero_protocollo_graduatoria), dg = giorno(c.data_protocollo_graduatoria);
+      const ps = norm(c.numero_protocollo_assunzione_idoneo), ds = giorno(c.data_protocollo_assunzione_idoneo);
+      if (graduato && (!pg || !dg)) senzaG++;
+      if (s && (!ps || !ds)) senzaS++;
+      return `<tr><td>${esc(e) || "–"}</td>${cella(c.numero_protocollo_graduatoria, graduato, pubblica.protocollo && pg !== norm(pubblica.protocollo), "diverso dalla graduatoria pubblicata")}
+        ${cella(dataIt(dg), graduato, pubblica.data && dg !== pubblica.data, "diversa dalla graduatoria pubblicata")}
+        ${cella(c.numero_protocollo_assunzione_idoneo, s, s && !noti.has(ps), "scorrimento non presente in URP, file della segreteria o allegati di Selezioni Online")}
+        ${cella(dataIt(ds), s, s && noti.get(ps) && ds !== noti.get(ps), "diversa dalle fonti")}</tr>`;
+    }).join("");
+    const avviso = (n, testo) => n ? ` <span class="etichetta">${n} ${testo}</span>` : "";
+    return `<div style="margin-bottom:8px">${lista.length} candidati con punteggi${avviso(senzaG, "senza protocollo o data della graduatoria")}${avviso(senzaS, "S senza protocollo o data dello scorrimento")}
+      ${pubblica.protocollo || pubblica.data ? `<div class="small">Graduatoria pubblicata: ${pubblica.protocollo ? `prot. ${esc(pubblica.protocollo)}` : ""}${pubblica.data ? ` del ${esc(dataIt(pubblica.data))}` : ""}</div>` : ""}</div>
+      <div class="scroll"><table><thead><tr><th>Esito</th><th>Prot. graduatoria</th><th>Data prot. graduatoria</th><th>Prot. scorrimento</th><th>Data prot. scorrimento</th></tr></thead><tbody>${righe}</tbody></table></div>`;
+  }
   function pannelloCandidati(d) {
+    if (d.solo_protocolli) return pannelloProtocolli(d);
     const lista = d.candidati || [];
     const conta = (e) => lista.filter(c => (c.esito || "").toUpperCase() === e).length;
     const manca = (c) => ["V", "I", "S"].includes((c.esito || "").trim().toUpperCase()) && !String(c.numero_protocollo_graduatoria || "").trim();  // solo a loro Selezioni Online scrive il protocollo

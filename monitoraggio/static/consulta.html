@@ -54,7 +54,7 @@
     const conteggio = p && (p.domande != null || p.con_punteggi != null) ? `<div class="small">${p.con_punteggi ?? "–"} con punteggi su ${p.domande ?? "–"} domande</div>` : "";
     const verificati = p?.verificato_il ? `<div class="muted small">verificati il ${esc(ora(p.verificato_il))}</div>` : (["graduatoria", "scorrimento"].includes(r.atto) ? `<div class="muted small">non ancora verificati</div>` : "");
     const link = r.url_punteggi ? `<a class="small" href="${esc(r.url_punteggi)}" target="_blank" rel="noopener noreferrer">Punteggi su Selezioni Online ↗</a>` : "";
-    const candidati = p?.scheda_id ? `<div><button type="button" class="piccolo candidati" data-scheda="${p.scheda_id}">Nomi e punteggi ▾</button></div>` : "";
+    const candidati = p?.scheda_id ? `<div><button type="button" class="piccolo candidati" data-scheda="${p.scheda_id}">${v.solo_protocolli ? "Protocolli e date" : "Nomi e punteggi"} ▾</button></div>` : "";
     return `<td>${conteggio}${verificati}${link}${candidati}</td>`;
   }
   // atto unico per più sedi: una sotto-riga per sede sotto la riga del bando padre

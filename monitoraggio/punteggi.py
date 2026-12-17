@@ -407,6 +407,21 @@ def pannello_candidati(conn, scheda_id: int) -> dict | None:
             "url_punteggi": url_punteggi(s["id_esterno"]) if s else None, **dati}
 
 
+CAMPI_PROTOCOLLI = ("esito", "numero_protocollo_graduatoria", "data_protocollo_graduatoria",
+                    "numero_protocollo_assunzione_idoneo", "data_protocollo_assunzione_idoneo")
+
+
+def solo_protocolli(dati: dict) -> dict:
+    """Il pannello dei candidati per il supporto monitoraggio (richiesta dell'utente del 2026-12-17): per ogni candidato solo
+    esito, protocolli e date di graduatoria e scorrimento. Campi scelti uno per uno, così uno nuovo non esce per sbaglio;
+    l'ordine è per esito e protocollo, non quello della graduatoria."""
+    righe = [{k: c.get(k) for k in CAMPI_PROTOCOLLI} for c in dati["candidati"]]
+    ordine = {"V": 0, "I": 1, "S": 2, "R": 3}
+    righe.sort(key=lambda c: (ordine.get((c["esito"] or "").strip().upper(), 9), *(str(c[k] or "") for k in CAMPI_PROTOCOLLI[1:])))
+    return {**{k: dati.get(k) for k in ("scheda_id", "scorrimenti_noti", "graduatoria_pubblica", "url_punteggi", "verificato_il")},
+            "prove": [], "solo_protocolli": True, "candidati": righe}
+
+
 def dimentica_candidati() -> None:
     """Svuota la copia in memoria; i candidati salvati restano nel database (spec 015)."""
     _candidati.clear()

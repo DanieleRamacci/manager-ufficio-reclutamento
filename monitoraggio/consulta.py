@@ -27,13 +27,14 @@ class Visitatore:
     punteggi: bool = True          # vede i punteggi di tutti i bandi che vede (la segreteria no: solo dove è RdP)
     profili: list | None = None   # None: non è coordinatore
     candidati: bool = False
+    solo_protocolli: bool = False  # supporto monitoraggio: dei candidati solo esito, protocolli e date
     area: bool = False
     anteprima: bool = False
     senza_bandi: bool = False      # in lettura ma non RdP: non dovrebbe entrare (si vede solo in anteprima)
 
     def descrizione(self) -> dict:
         return {"email": self.email, "tutto": self.tutto, "punteggi": self.punteggi, "coordinatore": self.profili is not None, "profili": self.profili or [],
-                "candidati": self.candidati, "area": self.area, "anteprima": self.anteprima, "senza_bandi": self.senza_bandi}
+                "candidati": self.candidati, "solo_protocolli": self.solo_protocolli, "area": self.area, "anteprima": self.anteprima, "senza_bandi": self.senza_bandi}
 
 
 def visitatore_sito(intestazioni_sol) -> Visitatore | None:
@@ -41,7 +42,8 @@ def visitatore_sito(intestazioni_sol) -> Visitatore | None:
     anteprima = utenti.vista_come()
     chi = anteprima or utenti.corrente()
     if ruolo in (utenti.AMMINISTRATORE, utenti.SUPPORTO, utenti.DIRIGENTE):
-        return Visitatore(chi, tutto=True, candidati=bool(intestazioni_sol()), anteprima=bool(anteprima))
+        return Visitatore(chi, tutto=True, candidati=bool(intestazioni_sol()), solo_protocolli=ruolo == utenti.SUPPORTO,
+                          anteprima=bool(anteprima))
     if ruolo == utenti.SEGRETERIA:  # tutti i bandi e le difformità; i punteggi solo dove è RdP
         return Visitatore(chi, emails=utenti.email_correnti(), tutto=True, punteggi=False, anteprima=bool(anteprima))
     if ruolo == utenti.LETTURA:
@@ -214,7 +216,10 @@ def file_del_mese(conn, v: Visitatore, mese: str) -> dict | None:
         return {"file": None}
     emails = None if (v.tutto and v.punteggi) else set(v.emails)  # dirigenti: tutto, senza conferme
     # in anteprima i pulsanti si vedono ma sono disattivati (richiesta del 2026-12-14: l'amministratore deve capire cosa vede l'RdP)
-    return {**conferme.vista(conn, m, emails), "stato": m["stato"], "titolo": comunicazioni.titolo_mese(m["mese_dati"]),
+    vista = conferme.vista(conn, m, emails)
+    if v.solo_protocolli:
+        vista = conferme.nascondi_candidati(vista)
+    return {**vista, "stato": m["stato"], "titolo": comunicazioni.titolo_mese(m["mese_dati"]),
             "puo_confermare": emails is not None, "anteprima": bool(v.anteprima)}
 
 
@@ -381,7 +386,7 @@ def crea_blueprint_consulta(protezione=lambda f: f, intestazioni_sol=lambda: Non
             conn.close()
         if not dati:
             return jsonify({"error": "Elenco non ancora letto da Selezioni Online", "caricabile": True}), 404
-        risposta = jsonify(dati)
+        risposta = jsonify(punteggi.solo_protocolli(dati) if v.solo_protocolli else dati)
         risposta.headers["Cache-Control"] = "no-store"  # dati personali: niente cache del browser
         return risposta
 

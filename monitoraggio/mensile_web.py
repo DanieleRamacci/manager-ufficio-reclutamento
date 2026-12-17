@@ -1091,7 +1091,8 @@ def crea_blueprint_mensile(protezione=lambda f: f, solo_admin=lambda f: f, utent
             m = _trova(conn, mese)
             if not m:
                 return jsonify({"error": "Monitoraggio non trovato"}), 404
-            risposta = jsonify(conferme.vista(conn, m, None, fresco=True))
+            dati = conferme.vista(conn, m, None, fresco=True)
+            risposta = jsonify(dati if utenti.vede_candidati() else conferme.nascondi_candidati(dati))
             risposta.headers["Cache-Control"] = "no-store"  # contiene nominativi
             return risposta
         finally:
